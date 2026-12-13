@@ -1,6 +1,7 @@
 {
   "Title": "Network Switcher",
   "TooltipRefresh": "Refresh now",
+  "TooltipAbout": "About",
   "TooltipSettings": "Gateway settings",
   "TooltipClose": "Close",
   "NetCard": "NETWORK CARD",
@@ -57,5 +58,17 @@
   "IApply": "Apply static IP",
   "IDhcp": "Use DHCP (automatic)",
   "IInvalid": "Invalid IP address or subnet mask.",
-  "IAdapter": "Adapter: {0}"
+  "IAdapter": "Adapter: {0}",
+  "AboutTitle": "About Network Switcher Widget",
+  "AboutVersion": "Version {0}",
+  "AboutDescription": "A floating network monitor with one-click gateway switching, live speed charts, public IP monitoring and automatic updates.",
+  "AboutAuthorLabel": "Author",
+  "AboutAuthor": "Eng. Mohamed Khairy",
+  "AboutRepoLabel": "Project repository",
+  "AboutCheckUpdates": "Check for updates",
+  "AboutChecking": "Checking for updates…",
+  "AboutUpToDate": "You are using the latest version ({0})",
+  "AboutUpdateFound": "Update available: {0}",
+  "AboutCheckFailed": "Could not check for updates. Check your connection and try again.",
+  "AboutClose": "Close"
 }

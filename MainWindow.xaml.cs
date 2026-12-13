@@ -82,6 +82,7 @@ namespace NetworkSwitcherWidget
             BtnChangeIp.Content = Loc.Get("Change");
             TbCredit.Text = Loc.Get("Credit");
             BtnRefresh.ToolTip = Loc.Get("TooltipRefresh");
+            BtnAbout.ToolTip = Loc.Get("TooltipAbout");
             BtnSettings.ToolTip = Loc.Get("TooltipSettings");
             BtnClose.ToolTip = Loc.Get("TooltipClose");
             BtnUpdateNow.Content = Loc.Get("UpdateNow");
@@ -125,10 +126,20 @@ namespace NetworkSwitcherWidget
             }
         }
 
-        private async void UpdateNow_Click(object sender, RoutedEventArgs e)
+        private void UpdateNow_Click(object sender, RoutedEventArgs e)
         {
-            var info = _availableUpdate;
-            if (info is null || _updating) return;
+            if (_availableUpdate is not null)
+                _ = StartUpdateAsync(_availableUpdate);
+        }
+
+        /// <summary>
+        /// Downloads the release installer, starts it silently and closes this
+        /// instance so the installer can replace the executable. The installer
+        /// relaunches the new build when it finishes (see installer.iss).
+        /// </summary>
+        private async Task StartUpdateAsync(UpdateInfo info)
+        {
+            if (_updating) return;
 
             // No installer asset attached to the release: open the release page.
             if (string.IsNullOrEmpty(info.DownloadUrl))
@@ -144,6 +155,7 @@ namespace NetworkSwitcherWidget
                 return;
             }
 
+            _availableUpdate = info;
             _updating = true;
             BtnUpdateNow.IsEnabled = false;
             BtnUpdateLater.IsEnabled = false;
@@ -174,11 +186,17 @@ namespace NetworkSwitcherWidget
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = target,
-                    Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS",
+                    // AUTOLAUNCH tells the installer to start the upgraded widget
+                    // itself (elevated, without a UAC prompt) after installing.
+                    Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /AUTOLAUNCH=1",
                     UseShellExecute = true
                 });
                 RefreshStatus(Loc.Get("UpdateStarted"), true);
-                // Leave the process running: the installer closes and restarts it.
+
+                // Release the executable so the installer can replace it while
+                // the installer continues running independently.
+                await Task.Delay(800);
+                Application.Current.Shutdown();
             }
             catch (Exception ex)
             {
@@ -189,6 +207,14 @@ namespace NetworkSwitcherWidget
                 MessageBox.Show(this, ex.Message, Loc.Get("Title"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
+        }
+
+        private void About_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new AboutDialog { Owner = this };
+            dlg.ShowDialog();
+            if (dlg.UpdateRequested is not null)
+                _ = StartUpdateAsync(dlg.UpdateRequested);
         }
 
         private void UpdateLater_Click(object sender, RoutedEventArgs e)

@@ -1,6 +1,7 @@
 {
   "Title": "Commutateur réseau",
   "TooltipRefresh": "Actualiser",
+  "TooltipAbout": "À propos",
   "TooltipSettings": "Paramètres de la passerelle",
   "TooltipClose": "Fermer",
   "NetCard": "CARTE RÉSEAU",
@@ -57,5 +58,17 @@
   "IApply": "Appliquer l'IP statique",
   "IDhcp": "Utiliser DHCP (automatique)",
   "IInvalid": "Adresse IP ou masque de sous-réseau invalide.",
-  "IAdapter": "Adaptateur : {0}"
+  "IAdapter": "Adaptateur : {0}",
+  "AboutTitle": "À propos de Network Switcher Widget",
+  "AboutVersion": "Version {0}",
+  "AboutDescription": "Un moniteur réseau flottant avec changement de passerelle en un clic, graphiques de débit en direct, suivi de l'IP publique et mises à jour automatiques.",
+  "AboutAuthorLabel": "Auteur",
+  "AboutAuthor": "Ing. Mohamed Khairy",
+  "AboutRepoLabel": "Dépôt du projet",
+  "AboutCheckUpdates": "Rechercher des mises à jour",
+  "AboutChecking": "Recherche de mises à jour…",
+  "AboutUpToDate": "Vous utilisez la dernière version ({0})",
+  "AboutUpdateFound": "Mise à jour disponible : {0}",
+  "AboutCheckFailed": "Impossible de vérifier les mises à jour. Vérifiez votre connexion et réessayez.",
+  "AboutClose": "Fermer"
 }

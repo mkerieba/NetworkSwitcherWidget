@@ -1,6 +1,7 @@
 {
   "Title": "محوّل الشبكة",
   "TooltipRefresh": "تحديث الآن",
+  "TooltipAbout": "حول التطبيق",
   "TooltipSettings": "إعدادات البوابة",
   "TooltipClose": "إغلاق",
   "NetCard": "بطاقة الشبكة",
@@ -57,5 +58,17 @@
   "IApply": "تطبيق IP ثابت",
   "IDhcp": "استخدام DHCP (تلقائي)",
   "IInvalid": "عنوان IP أو قناع شبكة غير صالح.",
-  "IAdapter": "المحول: {0}"
+  "IAdapter": "المحول: {0}",
+  "AboutTitle": "حول أداة تبديل الشبكة",
+  "AboutVersion": "الإصدار {0}",
+  "AboutDescription": "أداة عائمة لمراقبة الشبكة: تبديل البوابة بنقرة واحدة، رسوم بيانية لسرعة الاتصال، متابعة عنوان IP العام، وتحديث تلقائي.",
+  "AboutAuthorLabel": "المطوّر",
+  "AboutAuthor": "المهندس محمد خيري",
+  "AboutRepoLabel": "مستودع المشروع",
+  "AboutCheckUpdates": "التحقق من التحديثات",
+  "AboutChecking": "جارٍ التحقق من التحديثات…",
+  "AboutUpToDate": "أنت تستخدم أحدث إصدار ({0})",
+  "AboutUpdateFound": "يتوفر تحديث: {0}",
+  "AboutCheckFailed": "تعذّر التحقق من التحديثات. تحقق من الاتصال وحاول مرة أخرى.",
+  "AboutClose": "إغلاق"
 }

@@ -33,6 +33,11 @@ ArchitecturesAllowed=x64compatible
 VersionInfoVersion={#MyAppVersion}
 VersionInfoProductName={#MyAppName}
 VersionInfoCompany={#MyAppPublisher}
+; The updater closes itself and the installer relaunches the new build
+; explicitly (see [Code]). Never let Windows Restart Manager restart the app:
+; it would do so without elevation and fail with error 740.
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -52,15 +57,45 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\logo.ico"; Tasks: desktopicon
 
 [Code]
+var
+  HadPreviousInstall: Boolean;
+
+function InitializeSetup(): Boolean;
+var
+  PrevVersion: String;
+begin
+  // Detect an in-place upgrade (any previously registered version), so a
+  // silent install performed by the updater knows it must relaunch the app.
+  HadPreviousInstall :=
+    RegQueryStringValue(HKLM64,
+      'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#MyAppId}_is1',
+      'DisplayVersion', PrevVersion) or
+    RegQueryStringValue(HKLM,
+      'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#MyAppId}_is1',
+      'DisplayVersion', PrevVersion);
+  Result := True;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ErrCode: Integer;
+  AppPath: String;
+  AutoLaunch: Boolean;
 begin
-  // The app requires administrator (route/IP switching). Launch it elevated
-  // explicitly so it does not fail with error 740 after install.
-  if (CurStep = ssPostInstall) and not WizardSilent then
+  if CurStep = ssPostInstall then
   begin
-    ShellExec('runas', ExpandConstant('{app}\{#MyAppExeName}'), '', '',
-              SW_SHOWNORMAL, ewNoWait, ErrCode);
+    AppPath := ExpandConstant('{app}\{#MyAppExeName}');
+    AutoLaunch :=
+      (ExpandConstant('{param:AUTOLAUNCH|0}') = '1') or
+      (WizardSilent and HadPreviousInstall);
+
+    if AutoLaunch then
+      // The installer is already elevated, so CreateProcess inherits the
+      // administrator token and the app starts with no UAC prompt.
+      Exec(AppPath, '', '', SW_SHOWNORMAL, ewNoWait, ErrCode)
+    else if not WizardSilent then
+      // Interactive install: launch elevated explicitly so the app does not
+      // fail with error 740 after install.
+      ShellExec('runas', AppPath, '', '', SW_SHOWNORMAL, ewNoWait, ErrCode);
   end;
 end;

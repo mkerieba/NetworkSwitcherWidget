@@ -23,7 +23,9 @@ Rules:
 
 ## 2. Publish a release (recommended)
 
-Commit and push your development changes first, with a clean working tree, then run:
+Before running the script, add an entry to [CHANGELOG.md](CHANGELOG.md) and update the
+version badge at the top of [README.md](README.md). Commit and push your development
+changes first, with a clean working tree, then run:
 
 ```powershell
 .\release.ps1 1.2.0
@@ -78,6 +80,7 @@ GET https://api.github.com/repos/mkerieba/NetworkSwitcherWidget/releases/latest
 
 - [ ] `dotnet build -c Release` succeeds with no warnings.
 - [ ] App launches and the version shown by the updater matches the tag.
+- [ ] `CHANGELOG.md` and the README version badge are updated.
 - [ ] `installer.iss` still installs to `{commonpf}\NetworkSwitcherWidget`.
 - [ ] Version follows SemVer and the tag is `vX.Y.Z`.
 - [ ] Release contains exactly one `NetworkSwitcherWidget-Setup-X.Y.Z.exe`.

@@ -1,11 +1,24 @@
-﻿using System.Windows;
+﻿using System.Threading;
+using System.Windows;
 
 namespace NetworkSwitcherWidget;
 
 public partial class App : Application
 {
+    private static Mutex? _singleInstance;
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Keep a single widget instance per session. The installer relaunches
+        // the app after an update, and this also avoids duplicates if the user
+        // starts it twice.
+        _singleInstance = new Mutex(true, "NetworkSwitcherWidget.SingleInstance", out bool isNew);
+        if (!isNew)
+        {
+            Shutdown();
+            return;
+        }
+
         var cfg = ConfigStore.Load();
         Loc.Set(cfg.Language);
 

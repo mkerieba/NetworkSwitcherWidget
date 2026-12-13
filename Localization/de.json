@@ -1,6 +1,7 @@
 {
   "Title": "Netzwerk-Umschalter",
   "TooltipRefresh": "Jetzt aktualisieren",
+  "TooltipAbout": "Info",
   "TooltipSettings": "Gateway-Einstellungen",
   "TooltipClose": "Schließen",
   "NetCard": "NETZWERKKARTE",
@@ -57,5 +58,17 @@
   "IApply": "Statische IP anwenden",
   "IDhcp": "DHCP verwenden (automatisch)",
   "IInvalid": "Ungültige IP-Adresse oder Subnetzmaske.",
-  "IAdapter": "Adapter: {0}"
+  "IAdapter": "Adapter: {0}",
+  "AboutTitle": "Über Network Switcher Widget",
+  "AboutVersion": "Version {0}",
+  "AboutDescription": "Ein schwebender Netzwerkmonitor mit Gateway-Umschaltung per Klick, Live-Geschwindigkeitsdiagrammen, Überwachung der öffentlichen IP und automatischen Updates.",
+  "AboutAuthorLabel": "Autor",
+  "AboutAuthor": "Ing. Mohamed Khairy",
+  "AboutRepoLabel": "Projekt-Repository",
+  "AboutCheckUpdates": "Nach Updates suchen",
+  "AboutChecking": "Suche nach Updates…",
+  "AboutUpToDate": "Sie verwenden die neueste Version ({0})",
+  "AboutUpdateFound": "Update verfügbar: {0}",
+  "AboutCheckFailed": "Updates konnten nicht geprüft werden. Verbindung prüfen und erneut versuchen.",
+  "AboutClose": "Schließen"
 }
