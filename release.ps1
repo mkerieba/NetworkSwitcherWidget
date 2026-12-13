@@ -68,16 +68,25 @@ try {
     [IO.File]::WriteAllText($issPath, $issUpdated, (New-Object Text.UTF8Encoding($false)))
 
     # 3. Commit and tag.
-    git add $csproj.FullName $issPath
-    git commit -m "Release $tag"
-    git tag -a $tag -m "Network Switcher Widget $tag"
+    git add $csproj.FullName $issPath 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'git add failed.' }
+
+    git commit -m "Release $tag" 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'git commit failed.' }
+
+    git tag -a $tag -m "Network Switcher Widget $tag" 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not create tag $tag." }
 
     if ($SkipPush) {
         Write-Host "Created commit and tag $tag locally (not pushed)." -ForegroundColor Yellow
     }
     else {
-        git push origin $Branch
-        git push origin $tag
+        git push origin $Branch 2>&1 | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) { throw "Could not push $Branch." }
+
+        git push origin $tag 2>&1 | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) { throw "Could not push $tag." }
+
         Write-Host "Pushed $tag. GitHub Actions is building and publishing the release." -ForegroundColor Green
     }
 }
