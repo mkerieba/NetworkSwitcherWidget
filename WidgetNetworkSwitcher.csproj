@@ -1,0 +1,31 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>NetworkSwitcherWidget</AssemblyName>
+    <RootNamespace>NetworkSwitcherWidget</RootNamespace>
+    <ApplicationIcon>logo.ico</ApplicationIcon>
+    <Version>1.1.0</Version>
+    <Product>Network Switcher Widget</Product>
+    <Description>Floating widget to display network info and switch gateways</Description>
+    <Company>Eng. Mohamed Khairy</Company>
+    <Authors>Eng. Mohamed Khairy</Authors>
+    <Copyright>Copyright © Eng. Mohamed Khairy</Copyright>
+    <RepositoryUrl>https://github.com/mkerieba/NetworkSwitcherWidget</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/mkerieba/NetworkSwitcherWidget</PackageProjectUrl>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="logo.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Localization\*.json" />
+  </ItemGroup>
+
+</Project>

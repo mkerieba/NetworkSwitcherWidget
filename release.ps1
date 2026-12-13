@@ -1,0 +1,86 @@
+<#
+.SYNOPSIS
+    Publishes a new Network Switcher Widget release following SemVer.
+
+.DESCRIPTION
+    Updates <Version> in WidgetNetworkSwitcher.csproj and MyAppVersion in
+    installer.iss, commits the bump, creates the annotated tag vX.Y.Z and
+    pushes everything. The pushed tag triggers .github/workflows/release.yml,
+    which builds the installer and creates the GitHub Release.
+
+.PARAMETER Version
+    Semantic version in MAJOR.MINOR.PATCH form, for example 1.2.0.
+
+.PARAMETER Branch
+    Branch to push. Defaults to master.
+
+.PARAMETER SkipPush
+    Only create the commit and tag locally.
+
+.EXAMPLE
+    .\release.ps1 1.2.0
+
+.EXAMPLE
+    .\release.ps1 1.2.1 -SkipPush
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true, Position = 0)]
+    [ValidatePattern('^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')]
+    [string]$Version,
+
+    [string]$Branch = 'master',
+
+    [switch]$SkipPush
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+Push-Location $root
+try {
+    if (-not (Test-Path (Join-Path $root '.git'))) {
+        throw 'Run this script from the repository root.'
+    }
+    if ((git status --porcelain)) {
+        throw 'The working tree is not clean. Commit or stash your changes first.'
+    }
+
+    $tag = "v$Version"
+    $existing = git tag --list $tag
+    if ($existing) { throw "Tag $tag already exists." }
+
+    # 1. Single source of truth: <Version> in the project file.
+    $csproj = Get-ChildItem -Filter *.csproj | Select-Object -First 1
+    if (-not $csproj) { throw 'Project file not found.' }
+    $text = [IO.File]::ReadAllText($csproj.FullName)
+    $updated = [regex]::Replace($text, '<Version>[^<]+</Version>', "<Version>$Version</Version>")
+    if ($updated -eq $text) { throw "Could not find <Version> in $($csproj.Name)." }
+    [IO.File]::WriteAllText($csproj.FullName, $updated, (New-Object Text.UTF8Encoding($false)))
+
+    # 2. Keep the local installer default in sync (CI overrides it with /D).
+    $issPath = Join-Path $root 'installer.iss'
+    $iss = [IO.File]::ReadAllText($issPath)
+    $issUpdated = [regex]::Replace(
+        $iss,
+        '(?m)^(\s*#define\s+MyAppVersion\s+")[^"]+(")',
+        { param($m) $m.Groups[1].Value + $Version + $m.Groups[2].Value })
+    if ($issUpdated -eq $iss) { throw 'Could not find MyAppVersion in installer.iss.' }
+    [IO.File]::WriteAllText($issPath, $issUpdated, (New-Object Text.UTF8Encoding($false)))
+
+    # 3. Commit and tag.
+    git add $csproj.FullName $issPath
+    git commit -m "Release $tag"
+    git tag -a $tag -m "Network Switcher Widget $tag"
+
+    if ($SkipPush) {
+        Write-Host "Created commit and tag $tag locally (not pushed)." -ForegroundColor Yellow
+    }
+    else {
+        git push origin $Branch
+        git push origin $tag
+        Write-Host "Pushed $tag. GitHub Actions is building and publishing the release." -ForegroundColor Green
+    }
+}
+finally {
+    Pop-Location
+}
