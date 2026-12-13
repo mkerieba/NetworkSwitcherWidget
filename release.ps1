@@ -53,26 +53,35 @@ try {
     $csproj = Get-ChildItem -Filter *.csproj | Select-Object -First 1
     if (-not $csproj) { throw 'Project file not found.' }
     $text = [IO.File]::ReadAllText($csproj.FullName)
-    $updated = [regex]::Replace($text, '<Version>[^<]+</Version>', "<Version>$Version</Version>")
-    if ($updated -eq $text) { throw "Could not find <Version> in $($csproj.Name)." }
-    [IO.File]::WriteAllText($csproj.FullName, $updated, (New-Object Text.UTF8Encoding($false)))
+    $versionMatch = [regex]::Match($text, '<Version>[^<]+</Version>')
+    if (-not $versionMatch.Success) { throw "Could not find <Version> in $($csproj.Name)." }
+    $updated = $text.Substring(0, $versionMatch.Index) + "<Version>$Version</Version>" +
+               $text.Substring($versionMatch.Index + $versionMatch.Length)
+    if ($updated -ne $text) {
+        [IO.File]::WriteAllText($csproj.FullName, $updated, (New-Object Text.UTF8Encoding($false)))
+    }
 
     # 2. Keep the local installer default in sync (CI overrides it with /D).
     $issPath = Join-Path $root 'installer.iss'
     $iss = [IO.File]::ReadAllText($issPath)
-    $issUpdated = [regex]::Replace(
-        $iss,
-        '(?m)^(\s*#define\s+MyAppVersion\s+")[^"]+(")',
-        { param($m) $m.Groups[1].Value + $Version + $m.Groups[2].Value })
-    if ($issUpdated -eq $iss) { throw 'Could not find MyAppVersion in installer.iss.' }
-    [IO.File]::WriteAllText($issPath, $issUpdated, (New-Object Text.UTF8Encoding($false)))
+    $issMatch = [regex]::Match($iss, '(?m)^(\s*#define\s+MyAppVersion\s+")[^"]+(")')
+    if (-not $issMatch.Success) { throw 'Could not find MyAppVersion in installer.iss.' }
+    $issUpdated = $iss.Substring(0, $issMatch.Index) +
+                  $issMatch.Groups[1].Value + $Version + $issMatch.Groups[2].Value +
+                  $iss.Substring($issMatch.Index + $issMatch.Length)
+    if ($issUpdated -ne $iss) {
+        [IO.File]::WriteAllText($issPath, $issUpdated, (New-Object Text.UTF8Encoding($false)))
+    }
 
     # 3. Commit and tag.
     git add $csproj.FullName $issPath 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'git add failed.' }
 
-    git commit -m "Release $tag" 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'git commit failed.' }
+    git diff --cached --quiet 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        git commit -m "Release $tag" 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'git commit failed.' }
+    }
 
     git tag -a $tag -m "Network Switcher Widget $tag" 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not create tag $tag." }
