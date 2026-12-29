@@ -26,6 +26,7 @@ namespace NetworkSwitcherWidget
         private readonly System.Windows.Threading.DispatcherTimer _hoverTimer;
         private readonly SidePanelWindow _panel;
         private readonly ProcessNetworkMonitor _processMonitor;
+        private readonly ActivityHistory _history;
 
         // null = not resolved yet, "" = resolution failed, otherwise the address
         private string? _publicIp;
@@ -57,7 +58,9 @@ namespace NetworkSwitcherWidget
             InitializeComponent();
             _config = ConfigStore.Load();
 
+            _history = new ActivityHistory();
             _panel = new SidePanelWindow();
+            _panel.SetHistory(_history);
             _panel.ApplyLanguage();
 
             _processMonitor = new ProcessNetworkMonitor();
@@ -363,6 +366,7 @@ namespace NetworkSwitcherWidget
                 TbIp.Text = snap.LocalIp;
             }
 
+            _history.AddSecond(DateTime.UtcNow, snap.DownloadKbps, snap.UploadKbps);
             _panel.PushTotal(snap.DownloadKbps, snap.UploadKbps);
 
             // current gateway line: find which configured gateway matches the in-use route
@@ -846,6 +850,7 @@ namespace NetworkSwitcherWidget
             _processMonitor.Updated -= OnProcessNetUpdated;
             _processMonitor.Dispose();
             try { _panel.Close(); } catch { }
+            try { _history.SaveNow(); } catch { }
             _monitor.Dispose();
             base.OnClosed(e);
         }

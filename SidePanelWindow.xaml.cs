@@ -10,8 +10,9 @@ using System.Windows.Shapes;
 namespace NetworkSwitcherWidget
 {
     /// <summary>
-    /// Slide-out side panel holding the network activity chart and the top five
-    /// applications by download and by upload throughput.
+    /// Slide-out side panel: total network activity, top five applications by
+    /// download/upload over the last 10 seconds, and a history view with
+    /// 30-minute / 1-hour / 24-hour / 1-week curves.
     /// </summary>
     public partial class SidePanelWindow : Window
     {
@@ -19,6 +20,8 @@ namespace NetworkSwitcherWidget
         {
             public int Pid = -1;
             public string Name = "";
+            public string FileName = "";
+            public string FilePath = "";
             public double Speed;
         }
 
@@ -29,8 +32,12 @@ namespace NetworkSwitcherWidget
         private readonly TextBlock[] _upNames = new TextBlock[5];
         private readonly TextBlock[] _upValues = new TextBlock[5];
 
+        private ActivityHistory? _history;
+        private HistoryRange _range = HistoryRange.Last30Minutes;
+
         public bool IsShown { get; private set; }
         public bool FromRight { get; private set; }
+        public bool IsHistoryOpen => HistoryView.Visibility == Visibility.Visible;
 
         public SidePanelWindow()
         {
@@ -43,6 +50,11 @@ namespace NetworkSwitcherWidget
             BuildLegend(LegendDown, _downNames, _downValues);
             BuildLegend(LegendUp, _upNames, _upValues);
             ApplyLanguage();
+        }
+
+        public void SetHistory(ActivityHistory history)
+        {
+            _history = history;
         }
 
         private void BuildLegend(StackPanel container, TextBlock[] names, TextBlock[] values)
@@ -101,8 +113,20 @@ namespace NetworkSwitcherWidget
             TbPanelTitle.Text = Loc.Get("SideActivityTitle");
             TbTopDownTitle.Text = Loc.Get("SideTopDownload");
             TbTopUpTitle.Text = Loc.Get("SideTopUpload");
+            BtnHistory.Content = Loc.Get("SideHistory");
+            TbHistTitle.Text = Loc.Get("HistoryTitle");
+            BtnHistClose.Content = Loc.Get("AboutClose");
+            TbHistLegendDown.Text = Loc.Get("HistoryDownload");
+            TbHistLegendUp.Text = Loc.Get("HistoryUpload");
+            TbHistEmpty.Text = Loc.Get("HistoryEmpty");
+            RangeOpt30m.Content = Loc.Get("HistoryRange30m");
+            RangeOpt1h.Content = Loc.Get("HistoryRange1h");
+            RangeOpt24h.Content = Loc.Get("HistoryRange24h");
+            RangeOpt1w.Content = Loc.Get("HistoryRange1w");
+            UpdateRangeButton();
             FillLegend(_downSlots, _downNames, _downValues);
             FillLegend(_upSlots, _upNames, _upValues);
+            if (IsHistoryOpen) RefreshHistory();
         }
 
         public void PushTotal(double downKbps, double upKbps)
@@ -110,6 +134,7 @@ namespace NetworkSwitcherWidget
             TotalChart.AddSample(downKbps, upKbps);
             TbTotalDown.Text = "↓ " + FormatSpeed(downKbps);
             TbTotalUp.Text = "↑ " + FormatSpeed(upKbps);
+            if (IsHistoryOpen) RefreshHistory();
         }
 
         public void ResetTotal()
@@ -129,7 +154,7 @@ namespace NetworkSwitcherWidget
             IReadOnlyList<ProcessNetUsage> apps, bool download,
             Slot[] slots, MultiLineChart chart, TextBlock[] names, TextBlock[] values)
         {
-            // Rank the active applications for this direction.
+            // Rank the applications by their average speed over the last 10 seconds.
             var top = new List<ProcessNetUsage>();
             foreach (var app in apps.OrderByDescending(a => download ? a.DownloadKbps : a.UploadKbps))
             {
@@ -151,6 +176,8 @@ namespace NetworkSwitcherWidget
                 if (slots[i].Pid >= 0) reset[i] = true;
                 slots[i].Pid = -1;
                 slots[i].Name = "";
+                slots[i].FileName = "";
+                slots[i].FilePath = "";
             }
 
             // Fill free slots with the new entries.
@@ -161,6 +188,8 @@ namespace NetworkSwitcherWidget
                 if (free < 0) break;
                 slots[free].Pid = app.Pid;
                 slots[free].Name = app.Name;
+                slots[free].FileName = app.FileName;
+                slots[free].FilePath = app.FilePath;
                 reset[free] = true;
                 assigned.Add(app.Pid);
             }
@@ -186,12 +215,21 @@ namespace NetworkSwitcherWidget
             FillLegend(slots, names, values);
         }
 
+        private static string FormatAppName(Slot slot)
+        {
+            if (string.IsNullOrEmpty(slot.FileName)) return slot.Name;
+            return $"{slot.Name} ({slot.FileName})";
+        }
+
         private static void FillLegend(Slot[] slots, TextBlock[] names, TextBlock[] values)
         {
             for (int i = 0; i < 5; i++)
             {
                 bool has = slots[i].Pid >= 0;
-                names[i].Text = has ? slots[i].Name : Loc.Get("SideNoApp");
+                names[i].Text = has ? FormatAppName(slots[i]) : Loc.Get("SideNoApp");
+                names[i].ToolTip = has && !string.IsNullOrEmpty(slots[i].FilePath)
+                    ? slots[i].FilePath
+                    : null;
                 values[i].Text = has && slots[i].Speed > 0 ? FormatSpeed(slots[i].Speed) : "";
             }
         }
@@ -201,6 +239,89 @@ namespace NetworkSwitcherWidget
             if (kbps >= 1_000_000) return $"{kbps / 1_000_000:0.0} Gbps";
             if (kbps >= 1000) return $"{kbps / 1000:0.0} Mbps";
             return $"{kbps:0} Kbps";
+        }
+
+        // ---------- activity history ----------
+
+        private void History_Click(object sender, RoutedEventArgs e)
+        {
+            RangePopup.IsOpen = false;
+            HistoryView.Visibility = Visibility.Visible;
+            RefreshHistory();
+        }
+
+        private void HistoryClose_Click(object sender, RoutedEventArgs e)
+        {
+            RangePopup.IsOpen = false;
+            HistoryView.Visibility = Visibility.Collapsed;
+        }
+
+        private void Range_Click(object sender, RoutedEventArgs e)
+        {
+            RangePopup.IsOpen = !RangePopup.IsOpen;
+        }
+
+        private void RangeOption_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button button && button.Tag is string tag &&
+                Enum.TryParse(tag, out HistoryRange range))
+            {
+                _range = range;
+            }
+            RangePopup.IsOpen = false;
+            RefreshHistory();
+        }
+
+        private static string RangeLabelKey(HistoryRange range) => range switch
+        {
+            HistoryRange.Last30Minutes => "HistoryRange30m",
+            HistoryRange.LastHour => "HistoryRange1h",
+            HistoryRange.Last24Hours => "HistoryRange24h",
+            _ => "HistoryRange1w"
+        };
+
+        private void UpdateRangeButton()
+        {
+            BtnRange.Content = Loc.Get(RangeLabelKey(_range)) + "  ▾";
+        }
+
+        private void RefreshHistory()
+        {
+            if (!IsHistoryOpen) return;
+            UpdateRangeButton();
+
+            var now = DateTime.UtcNow;
+            var window = ActivityHistory.WindowOf(_range);
+            var start = now - window;
+
+            IReadOnlyList<HistorySample> series = _history?.GetSeries(_range, now)
+                                                  ?? Array.Empty<HistorySample>();
+            HistoryChartView.SetSeries(series, start, now, ActivityHistory.GapSecondsOf(_range));
+
+            double peakDown = 0, peakUp = 0;
+            foreach (var sample in series)
+            {
+                if (sample.D > peakDown) peakDown = sample.D;
+                if (sample.U > peakUp) peakUp = sample.U;
+            }
+            TbHistStats.Text = Loc.Format("HistoryPeak", FormatSpeed(peakDown), FormatSpeed(peakUp));
+
+            bool empty = series.Count == 0;
+            TbHistEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+            TbHistEmpty.Text = Loc.Get("HistoryEmpty");
+            TbHistStart.Text = FormatAxisTime(start);
+            TbHistEnd.Text = FormatAxisTime(now);
+        }
+
+        private string FormatAxisTime(DateTime utc)
+        {
+            var local = utc.ToLocalTime();
+            return _range switch
+            {
+                HistoryRange.Last30Minutes or HistoryRange.LastHour => local.ToString("HH:mm"),
+                HistoryRange.Last24Hours => local.ToString("MM/dd HH:mm"),
+                _ => local.ToString("MM/dd")
+            };
         }
 
         // ---------- sliding animation ----------
@@ -243,6 +364,9 @@ namespace NetworkSwitcherWidget
         {
             if (!IsVisible) return;
             IsShown = false;
+            RangePopup.IsOpen = false;
+            HistoryView.Visibility = Visibility.Collapsed;
+
             double target = FromRight ? Width : -Width;
             var anim = new DoubleAnimation
             {

@@ -4,6 +4,31 @@ All notable changes to Network Switcher Widget are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-29
+
+### Added
+
+- **Activity history** in the side panel: a **History** button opens a history
+  view with a popup range menu — last 30 minutes, last hour, last 24 hours and
+  last week — drawing Download/Upload curves for the selected window with peak
+  speeds and time axis.
+- History is stored locally in `%APPDATA%\NetworkSwitcherWidget\history.json` at
+  three resolutions (1 s for the last hour, 1 min for the last 24 hours, 10 min
+  for the last 7 days) and restored automatically after a restart.
+- Top-5 application lists now show the executable file next to the application
+  name, e.g. `chrome (chrome.exe)` (the full path is in the row tooltip).
+
+### Changed
+
+- Top-5 download/upload applications are now ranked and displayed by their
+  **10-second average speed** instead of a single one-second sample.
+
+### Fixed
+
+- Per-process ETW monitoring no longer stays silent after the app was force-closed:
+  a stale real-time ETW session left behind by a killed instance is stopped before
+  starting the monitor.
+
 ## [1.3.0] - 2026-12-29
 
 ### Added
