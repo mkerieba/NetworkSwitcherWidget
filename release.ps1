@@ -34,7 +34,10 @@ param(
     [switch]$SkipPush
 )
 
-$ErrorActionPreference = 'Stop'
+# Git writes harmless warnings (e.g. LF/CRLF conversion) to stderr; Windows
+# PowerShell would turn those into terminating errors under 'Stop'. Errors are
+# detected explicitly through $LASTEXITCODE instead.
+$ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Push-Location $root
 try {
