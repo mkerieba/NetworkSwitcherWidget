@@ -28,4 +28,8 @@
     <EmbeddedResource Include="Localization\*.json" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.30" />
+  </ItemGroup>
+
 </Project>

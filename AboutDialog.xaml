@@ -108,8 +108,12 @@
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <Button x:Name="BtnCheck" Grid.Column="0" Style="{StaticResource DlgBtn}"
-                    Click="Check_Click"/>
+            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                <Button x:Name="BtnCheck" Style="{StaticResource DlgBtn}"
+                        Click="Check_Click"/>
+                <Button x:Name="BtnWhatsNew" Style="{StaticResource DlgBtn}" Margin="8,0,0,0"
+                        Click="WhatsNew_Click"/>
+            </StackPanel>
             <Button x:Name="BtnUpdate" Grid.Column="2" Style="{StaticResource DlgBtn}"
                     Margin="0,0,8,0" Visibility="Collapsed" Click="Update_Click"/>
             <Button x:Name="BtnClose" Grid.Column="3" Style="{StaticResource DlgBtn}"

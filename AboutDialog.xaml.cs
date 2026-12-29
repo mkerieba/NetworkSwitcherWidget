@@ -32,6 +32,7 @@ namespace NetworkSwitcherWidget
             TbRepoLabel.Text = Loc.Get("AboutRepoLabel");
             TbRepo.Text = UpdateService.RepositoryUrl;
             BtnCheck.Content = Loc.Get("AboutCheckUpdates");
+            BtnWhatsNew.Content = Loc.Get("AboutWhatsNew");
             BtnUpdate.Content = Loc.Get("UpdateNow");
             BtnClose.Content = Loc.Get("AboutClose");
 
@@ -81,6 +82,12 @@ namespace NetworkSwitcherWidget
             if (_available is null) return;
             UpdateRequested = _available;
             DialogResult = true;
+        }
+
+        private void WhatsNew_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new WhatsNewDialog { Owner = this };
+            dlg.ShowDialog();
         }
 
         private void Repo_Click(object sender, MouseButtonEventArgs e)

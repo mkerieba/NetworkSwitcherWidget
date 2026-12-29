@@ -12,6 +12,7 @@
         <SolidColorBrush x:Key="TextMuted" Color="#FF8B93A7"/>
         <SolidColorBrush x:Key="TextGood" Color="#FF4ADE80"/>
         <SolidColorBrush x:Key="TextWarn" Color="#FFE6A23C"/>
+        <SolidColorBrush x:Key="TextBad" Color="#FFF87171"/>
 
         <DropShadowEffect x:Key="CardShadow" BlurRadius="22" ShadowDepth="4" Direction="270"
                           Opacity="0.45" Color="Black"/>

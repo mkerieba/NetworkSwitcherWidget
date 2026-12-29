@@ -16,6 +16,31 @@ namespace NetworkSwitcherWidget
         public List<GatewayEntry> Gateways { get; set; } = new();
         public string Language { get; set; } = "en";
         public bool RunAtStartup { get; set; }
+        public string LastSeenVersion { get; set; } = "";
+        public QualityResult? Quality { get; set; }
+    }
+
+    public enum BottleneckKind
+    {
+        None,
+        Download,
+        Upload,
+        Bufferbloat,
+        Latency
+    }
+
+    /// <summary>Last connection quality test result (persisted in config).</summary>
+    public class QualityResult
+    {
+        public int Score { get; set; }
+        /// <summary>Excellent | Good | Fair | Poor</summary>
+        public string Grade { get; set; } = "Fair";
+        public BottleneckKind Bottleneck { get; set; }
+        public double DownloadMbps { get; set; }
+        public double UploadMbps { get; set; }
+        public double PingMs { get; set; }
+        public double LoadedPingMs { get; set; }
+        public DateTime TestedAtUtc { get; set; }
     }
 
     public class NetworkDevice

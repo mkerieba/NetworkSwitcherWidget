@@ -4,6 +4,30 @@ All notable changes to Network Switcher Widget are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-29
+
+### Added
+
+- **ISP name** shown under the public IP address (resolved with the public IP
+  through `ipwho.is` and `ip-api.com`).
+- **Connection quality test**: measures idle latency, download speed, upload
+  speed and latency under load, then shows a quality grade (Excellent / Good /
+  Fair / Poor) and the likely bottleneck (download, upload, congestion /
+  bufferbloat, or latency). The last result is remembered across restarts.
+- **Slide-out side panel** opened by approaching the handle on the widget's edge:
+  total network activity chart plus **top 5 applications by download and by
+  upload** with live per-app curves. Per-process traffic is captured with an ETW
+  session on `Microsoft-Windows-Kernel-Network`.
+- **What's New** window listing the changes of the new version, shown once after
+  an update and available any time from **About → What's new**.
+
+### Changed
+
+- The widget now opens on the network card that actually carries the internet
+  connection (best-route interface towards the internet) instead of preferring
+  Wi-Fi.
+- Network activity moved from the main widget body into the side panel.
+
 ## [1.2.0] - 2026-12-13
 
 ### Added

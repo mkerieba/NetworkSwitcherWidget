@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -22,20 +23,47 @@ namespace NetworkSwitcherWidget
         private readonly System.Windows.Threading.DispatcherTimer _deviceRefreshTimer;
         private readonly System.Windows.Threading.DispatcherTimer _publicIpTimer;
         private readonly System.Windows.Threading.DispatcherTimer _updateTimer;
+        private readonly System.Windows.Threading.DispatcherTimer _hoverTimer;
+        private readonly SidePanelWindow _panel;
+        private readonly ProcessNetworkMonitor _processMonitor;
 
         // null = not resolved yet, "" = resolution failed, otherwise the address
         private string? _publicIp;
         private bool _publicIpBusy;
+        private string? _publicIsp;
+        private string _ispForIp = "";
+        private DateTime _ispLastAttemptUtc = DateTime.MinValue;
+
+        private DateTime _lastPanelHoverUtc = DateTime.MinValue;
+        private bool _qualityTestRunning;
 
         private UpdateInfo? _availableUpdate;
         private bool _updateCheckBusy;
         private bool _updating;
         private string _dismissedUpdateTag = "";
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT
+        {
+            public int X;
+            public int Y;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out POINT lpPoint);
+
         public MainWindow()
         {
             InitializeComponent();
             _config = ConfigStore.Load();
+
+            _panel = new SidePanelWindow();
+            _panel.ApplyLanguage();
+
+            _processMonitor = new ProcessNetworkMonitor();
+            _processMonitor.Updated += OnProcessNetUpdated;
+            _processMonitor.Start();
+
             ApplyLanguage();
             RefreshStatus(Loc.Get("StatusReady"), true);
             RebuildGatewayCombo();
@@ -68,6 +96,19 @@ namespace NetworkSwitcherWidget
             };
             _updateTimer.Tick += UpdateTimer_Tick;
             _updateTimer.Start();
+
+            // Follow the cursor near the drawer edge: the side panel slides out
+            // as soon as the pointer approaches it and hides when it leaves.
+            _hoverTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(120)
+            };
+            _hoverTimer.Tick += HoverTimer_Tick;
+            _hoverTimer.Start();
+
+            LocationChanged += (_, _) => FollowPanel();
+            SizeChanged += (_, _) => FollowPanel();
+            Loaded += (_, _) => Dispatcher.BeginInvoke(new Action(ShowWhatsNewIfNeeded));
         }
 
         private void ApplyLanguage()
@@ -78,19 +119,27 @@ namespace NetworkSwitcherWidget
             TbLabelGateway.Text = Loc.Get("Gateway");
             TbLabelIp.Text = Loc.Get("PcIp");
             TbLabelPublicIp.Text = Loc.Get("PublicIp");
-            TbLabelActivity.Text = Loc.Get("Activity");
+            TbLabelQuality.Text = Loc.Get("Quality");
             BtnChangeIp.Content = Loc.Get("Change");
+            BtnQualityTest.Content = Loc.Get("QualityTest");
             TbCredit.Text = Loc.Get("Credit");
             BtnRefresh.ToolTip = Loc.Get("TooltipRefresh");
             BtnAbout.ToolTip = Loc.Get("TooltipAbout");
             BtnSettings.ToolTip = Loc.Get("TooltipSettings");
             BtnClose.ToolTip = Loc.Get("TooltipClose");
+            ActivityHandle.ToolTip = Loc.Get("TooltipActivity");
+            TbActivityGlyph.Text = Loc.IsRtl ? "›" : "‹";
+            ActivityHandle.CornerRadius = Loc.IsRtl
+                ? new CornerRadius(9, 0, 0, 9)
+                : new CornerRadius(0, 9, 9, 0);
             BtnUpdateNow.Content = Loc.Get("UpdateNow");
             BtnUpdateLater.ToolTip = Loc.Get("UpdateLater");
             if (_availableUpdate is not null)
                 TbUpdateText.Text = Loc.Format("UpdateAvailable", _availableUpdate.LatestTag);
             FlowDirection = Loc.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+            _panel.ApplyLanguage();
             RenderPublicIp();
+            RenderQuality();
         }
 
         private async void UpdateTimer_Tick(object? sender, EventArgs e)
@@ -232,6 +281,20 @@ namespace NetworkSwitcherWidget
                 TbPublicIp.Text = Loc.Get("PublicIpUnavailable");
             else
                 TbPublicIp.Text = _publicIp;
+            RenderIsp();
+        }
+
+        private void RenderIsp()
+        {
+            if (!string.IsNullOrEmpty(_publicIsp))
+            {
+                TbIsp.Text = Loc.Format("IspLabel", _publicIsp);
+                TbIsp.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                TbIsp.Visibility = Visibility.Collapsed;
+            }
         }
 
         private async Task RefreshPublicIpAsync()
@@ -253,6 +316,20 @@ namespace NetworkSwitcherWidget
                     {
                         System.Media.SystemSounds.Exclamation.Play();
                         RefreshStatus(Loc.Format("StatusPublicIpChanged", previous, ip), false);
+                    }
+
+                    // Look up the ISP that owns this public IP; retry if it failed.
+                    bool needIsp = _publicIsp is null || _publicIsp.Length == 0 || _ispForIp != ip;
+                    if (needIsp && (DateTime.UtcNow - _ispLastAttemptUtc).TotalSeconds >= 5)
+                    {
+                        _ispLastAttemptUtc = DateTime.UtcNow;
+                        string isp = await PublicIpService.GetIspAsync(ip);
+                        if (_publicIp == ip)
+                        {
+                            _publicIsp = isp;
+                            _ispForIp = ip;
+                            RenderIsp();
+                        }
                     }
                 }
                 else
@@ -286,9 +363,7 @@ namespace NetworkSwitcherWidget
                 TbIp.Text = snap.LocalIp;
             }
 
-            TbDown.Text = $"↓ {FormatSpeed(snap.DownloadKbps)}";
-            TbUp.Text = $"↑ {FormatSpeed(snap.UploadKbps)}";
-            Chart.AddSample(snap.DownloadKbps, snap.UploadKbps);
+            _panel.PushTotal(snap.DownloadKbps, snap.UploadKbps);
 
             // current gateway line: find which configured gateway matches the in-use route
             var match = _config.Gateways.FirstOrDefault(g => g.Ip == snap.GatewayInUse);
@@ -373,16 +448,8 @@ namespace NetworkSwitcherWidget
 
         private void SelectBestAdapter()
         {
-            // Prefer an online WiFi adapter, otherwise the best active interface.
-            var devices = NetworkMonitor.GetAllDevices();
-            var wifi = devices.FirstOrDefault(d => d.IsOnline && d.Type == "Wireless80211");
-            NetworkInterface? target = null;
-            if (wifi is not null)
-            {
-                target = NetworkMonitor.FindByName(wifi.Name);
-            }
-            target ??= NetworkMonitor.FindActiveInterface();
-
+            // Open on the card that actually carries the internet connection.
+            var target = NetworkMonitor.FindInternetInterface() ?? NetworkMonitor.FindActiveInterface();
             if (target is not null)
             {
                 _monitor.SelectInterface(target);
@@ -411,7 +478,7 @@ namespace NetworkSwitcherWidget
             {
                 var ni = NetworkMonitor.FindByName(name);
                 _monitor.SelectInterface(ni);
-                Chart.Reset();
+                _panel.ResetTotal();
                 RefreshStatus(Loc.Format("StatusAdapterSelected", name), true);
                 _ = RefreshPublicIpAsync();
             }
@@ -506,6 +573,243 @@ namespace NetworkSwitcherWidget
             Application.Current.Shutdown();
         }
 
+        // ---------- connection quality ----------
+
+        private void QualityTest_Click(object sender, RoutedEventArgs e)
+        {
+            if (_qualityTestRunning) return;
+            _ = RunQualityTestAsync();
+        }
+
+        private async Task RunQualityTestAsync()
+        {
+            _qualityTestRunning = true;
+            BtnQualityTest.IsEnabled = false;
+            BtnQualityTest.Content = Loc.Get("QualityTesting");
+            TbQualityLevel.Text = Loc.Get("QualityTesting");
+            TbQualityLevel.Foreground = (Brush)TryFindResource("TextMuted");
+            TbQualityDetail.Text = "";
+            RefreshStatus(Loc.Get("StatusQualityLatency"), true);
+
+            try
+            {
+                var result = await QualityTestService.RunAsync(stage =>
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        switch (stage)
+                        {
+                            case QualityStage.Latency:
+                                RefreshStatus(Loc.Get("StatusQualityLatency"), true);
+                                break;
+                            case QualityStage.Download:
+                                RefreshStatus(Loc.Get("StatusQualityDownload"), true);
+                                break;
+                            case QualityStage.Upload:
+                                RefreshStatus(Loc.Get("StatusQualityUpload"), true);
+                                break;
+                            case QualityStage.Analyzing:
+                                RefreshStatus(Loc.Get("StatusQualityAnalyzing"), true);
+                                break;
+                        }
+                    }));
+                });
+
+                var cfg = ConfigStore.Load();
+                cfg.Quality = result;
+                ConfigStore.Save(cfg);
+                _config.Quality = result;
+
+                RenderQuality();
+                RefreshStatus(Loc.Format("StatusQualityDone", Loc.Get("Grade" + result.Grade)), true);
+            }
+            catch
+            {
+                RenderQuality();
+                RefreshStatus(Loc.Get("StatusQualityFailed"), false);
+            }
+            finally
+            {
+                _qualityTestRunning = false;
+                BtnQualityTest.IsEnabled = true;
+                BtnQualityTest.Content = Loc.Get("QualityTest");
+            }
+        }
+
+        private void RenderQuality()
+        {
+            var q = _config.Quality;
+            if (q is null)
+            {
+                TbQualityLevel.Text = Loc.Get("QualityNotTested");
+                TbQualityLevel.Foreground = (Brush)TryFindResource("TextMuted");
+                TbQualityLevel.ToolTip = null;
+                TbQualityDetail.Text = "";
+                TbQualityDetail.ToolTip = null;
+                return;
+            }
+
+            string grade = Loc.Get("Grade" + q.Grade);
+            TbQualityLevel.Text = Loc.Format("QualitySummary", grade,
+                q.DownloadMbps.ToString("0.#"), q.UploadMbps.ToString("0.#"));
+            TbQualityLevel.Foreground = (Brush)TryFindResource(
+                q.Grade is "Excellent" or "Good" ? "TextGood" :
+                q.Grade == "Fair" ? "TextWarn" : "TextBad");
+
+            string bottleneck = Loc.Get("Bottleneck" + q.Bottleneck);
+            string ping = q.PingMs > 0 ? q.PingMs.ToString("0") : "—";
+            string detail = q.LoadedPingMs > 0
+                ? Loc.Format("QualityDetail", bottleneck, ping, q.LoadedPingMs.ToString("0"))
+                : Loc.Format("QualityDetailNoLoad", bottleneck, ping);
+            TbQualityDetail.Text = detail;
+
+            string tooltip = detail + "\n" + Loc.Format("QualityScoreTooltip", q.Score);
+            TbQualityLevel.ToolTip = tooltip;
+            TbQualityDetail.ToolTip = tooltip;
+        }
+
+        // ---------- side panel ----------
+
+        private void OnProcessNetUpdated(IReadOnlyList<ProcessNetUsage> list)
+        {
+            Dispatcher.BeginInvoke(new Action(() => _panel.PushApps(list)));
+        }
+
+        private void ActivityHandle_MouseEnter(object sender, MouseEventArgs e)
+        {
+            _lastPanelHoverUtc = DateTime.UtcNow;
+            if (!_panel.IsShown) ShowSidePanel();
+        }
+
+        private void ActivityHandle_Click(object sender, MouseButtonEventArgs e)
+        {
+            _lastPanelHoverUtc = DateTime.UtcNow;
+            if (_panel.IsShown) _panel.HidePanel();
+            else ShowSidePanel();
+        }
+
+        private void ShowSidePanel()
+        {
+            ComputePanelPosition(out double left, out double top, out bool fromRight);
+            _panel.ShowPanel(fromRight, left, top);
+        }
+
+        private void FollowPanel()
+        {
+            if (!_panel.IsShown) return;
+            ComputePanelPosition(out double left, out double top, out _);
+            _panel.SetPosition(left, top);
+        }
+
+        private void ComputePanelPosition(out double left, out double top, out bool fromRight)
+        {
+            Rect wa = SystemParameters.WorkArea;
+            double w = _panel.Width;
+            bool preferRight = _panel.IsShown ? _panel.FromRight : Loc.IsRtl;
+
+            double rightSide = Left + ActualWidth - 6;
+            double leftSide = Left - w + 6;
+
+            bool rightFits = rightSide + w <= wa.Right + 1;
+            bool leftFits = leftSide >= wa.Left - 1;
+
+            if (preferRight && rightFits)
+            {
+                fromRight = true;
+                left = rightSide;
+            }
+            else if (!preferRight && leftFits)
+            {
+                fromRight = false;
+                left = leftSide;
+            }
+            else if (leftFits)
+            {
+                fromRight = false;
+                left = leftSide;
+            }
+            else if (rightFits)
+            {
+                fromRight = true;
+                left = rightSide;
+            }
+            else
+            {
+                fromRight = preferRight;
+                left = Math.Max(wa.Left, Math.Min(preferRight ? rightSide : leftSide, wa.Right - w));
+            }
+
+            top = Top;
+            double maxTop = wa.Bottom - _panel.Height;
+            if (top > maxTop) top = Math.Max(wa.Top, maxTop);
+            if (top < wa.Top) top = wa.Top;
+        }
+
+        private void HoverTimer_Tick(object? sender, EventArgs e)
+        {
+            if (!IsLoaded || !IsVisible || WindowState == WindowState.Minimized) return;
+            if (!GetCursorPos(out POINT point)) return;
+            var cursor = new Point(point.X, point.Y);
+
+            Point topLeft = PointToScreen(new Point(0, 0));
+            Point bottomRight = PointToScreen(new Point(ActualWidth, ActualHeight));
+
+            bool nearEdge;
+            if (Loc.IsRtl)
+            {
+                nearEdge = cursor.X >= bottomRight.X - 34 && cursor.X <= bottomRight.X + 28 &&
+                           cursor.Y >= topLeft.Y - 8 && cursor.Y <= bottomRight.Y + 8;
+            }
+            else
+            {
+                nearEdge = cursor.X >= topLeft.X - 28 && cursor.X <= topLeft.X + 34 &&
+                           cursor.Y >= topLeft.Y - 8 && cursor.Y <= bottomRight.Y + 8;
+            }
+
+            bool overPanel = false;
+            if (_panel.IsVisible)
+            {
+                Point panelTopLeft = _panel.PointToScreen(new Point(0, 0));
+                Point panelBottomRight = _panel.PointToScreen(new Point(_panel.ActualWidth, _panel.ActualHeight));
+                overPanel = cursor.X >= panelTopLeft.X && cursor.X <= panelBottomRight.X &&
+                            cursor.Y >= panelTopLeft.Y && cursor.Y <= panelBottomRight.Y;
+            }
+
+            if (nearEdge || overPanel)
+            {
+                _lastPanelHoverUtc = DateTime.UtcNow;
+                if (!_panel.IsShown) ShowSidePanel();
+                else FollowPanel();
+            }
+            else if (_panel.IsShown && (DateTime.UtcNow - _lastPanelHoverUtc).TotalMilliseconds > 450)
+            {
+                _panel.HidePanel();
+            }
+        }
+
+        // ---------- what's new ----------
+
+        private void ShowWhatsNewIfNeeded()
+        {
+            try
+            {
+                var cfg = ConfigStore.Load();
+                string current = UpdateService.CurrentVersion.ToString();
+                if (string.Equals(cfg.LastSeenVersion, current, StringComparison.OrdinalIgnoreCase))
+                    return;
+                if (Loc.Get("WhatsNewVersion") != current)
+                    return;
+
+                var dlg = new WhatsNewDialog { Owner = this };
+                dlg.ShowDialog();
+
+                cfg.LastSeenVersion = current;
+                ConfigStore.Save(cfg);
+                _config.LastSeenVersion = current;
+            }
+            catch { }
+        }
+
         private static string StatusText(SwitchResult result, string okText)
         {
             return result switch
@@ -525,11 +829,6 @@ namespace NetworkSwitcherWidget
             TbStatusText.Text = text;
         }
 
-        private static string FormatSpeed(double kbps)
-        {
-            return kbps >= 1000 ? $"{kbps / 1000:0.0} Mbps" : $"{kbps:0} Kbps";
-        }
-
         private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (e.LeftButton == MouseButtonState.Pressed)
@@ -543,6 +842,10 @@ namespace NetworkSwitcherWidget
             _deviceRefreshTimer.Stop();
             _publicIpTimer.Stop();
             _updateTimer.Stop();
+            _hoverTimer.Stop();
+            _processMonitor.Updated -= OnProcessNetUpdated;
+            _processMonitor.Dispose();
+            try { _panel.Close(); } catch { }
             _monitor.Dispose();
             base.OnClosed(e);
         }

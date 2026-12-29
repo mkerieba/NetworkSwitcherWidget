@@ -67,17 +67,60 @@ namespace NetworkSwitcherWidget
                 .FirstOrDefault(n => string.Equals(n.Name, name, StringComparison.OrdinalIgnoreCase));
         }
 
+        /// <summary>
+        /// The network card Windows actually routes internet traffic through:
+        /// asks the routing table for the best interface towards the internet
+        /// (8.8.8.8), so VPN/virtual/WiFi cards that are up but not carrying
+        /// internet traffic are not picked by mistake.
+        /// </summary>
+        public static NetworkInterface? FindInternetInterface()
+        {
+            try
+            {
+                // sockaddr_in towards 8.8.8.8: family AF_INET (2), port 0, address.
+                byte[] sa = new byte[16];
+                sa[0] = (byte)((int)AddressFamily.InterNetwork & 0xFF);
+                sa[1] = 0;
+                sa[4] = 8; sa[5] = 8; sa[6] = 8; sa[7] = 8;
+
+                if (GetBestInterfaceEx(sa, out uint bestIndex) == 0)
+                {
+                    var match = NetworkInterface.GetAllNetworkInterfaces()
+                        .FirstOrDefault(n =>
+                            n.OperationalStatus == OperationalStatus.Up &&
+                            n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
+                            n.NetworkInterfaceType != NetworkInterfaceType.Tunnel &&
+                            GetInterfaceIndex(n) == (int)bestIndex);
+                    if (match is not null) return match;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        [DllImport("iphlpapi.dll")]
+        private static extern uint GetBestInterfaceEx(byte[] pDestAddr, out uint pdwBestIfIndex);
+
         public static NetworkInterface? FindActiveInterface()
         {
-            // Prefer WiFi first (Wireless80211), then Ethernet.
-            return NetworkInterface.GetAllNetworkInterfaces()
+            var candidates = NetworkInterface.GetAllNetworkInterfaces()
                 .Where(n =>
                     n.OperationalStatus == OperationalStatus.Up &&
                     n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
                     n.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
-                .OrderByDescending(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 2 :
-                                        n.NetworkInterfaceType == NetworkInterfaceType.Ethernet ? 1 : 0)
-                .FirstOrDefault(n =>
+                .ToList();
+
+            // 1. The interface holding the lowest-metric default route.
+            int bestRouteIndex = RouteReader.GetBestDefaultRouteInterfaceIndex();
+            if (bestRouteIndex >= 0)
+            {
+                var byRoute = candidates.FirstOrDefault(n => GetInterfaceIndex(n) == bestRouteIndex);
+                if (byRoute is not null) return byRoute;
+            }
+
+            // 2. Any interface with an IPv4 default gateway (Ethernet over WiFi).
+            return candidates
+                .Where(n =>
                 {
                     try
                     {
@@ -86,7 +129,10 @@ namespace NetworkSwitcherWidget
                                       !g.Address.Equals(IPAddress.Any));
                     }
                     catch { return false; }
-                });
+                })
+                .OrderByDescending(n => n.NetworkInterfaceType == NetworkInterfaceType.Ethernet ? 2 :
+                                        n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 1 : 0)
+                .FirstOrDefault();
         }
 
         public NetworkSnapshot Sample()
@@ -156,7 +202,7 @@ namespace NetworkSwitcherWidget
                 catch { }
             }
 
-            var active = FindActiveInterface();
+            var active = FindInternetInterface() ?? FindActiveInterface();
             if (active is not null) return active;
             return NetworkInterface.GetAllNetworkInterfaces()
                 .FirstOrDefault(n => n.OperationalStatus == OperationalStatus.Up &&
@@ -251,6 +297,45 @@ namespace NetworkSwitcherWidget
                 }
 
                 return bestGateway;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+
+        /// <summary>Interface index of the lowest-metric IPv4 default route, or -1.</summary>
+        public static int GetBestDefaultRouteInterfaceIndex()
+        {
+            uint size = 0;
+            GetIpForwardTable(IntPtr.Zero, ref size, false);
+            if (size == 0) return -1;
+
+            IntPtr buffer = Marshal.AllocHGlobal((int)size);
+            try
+            {
+                if (GetIpForwardTable(buffer, ref size, false) != NO_ERROR) return -1;
+
+                uint count = (uint)Marshal.ReadInt32(buffer);
+                int rowSize = Marshal.SizeOf(typeof(MibIpForwardRow));
+                IntPtr rowPtr = IntPtr.Add(buffer, sizeof(uint));
+
+                int bestIndex = -1;
+                uint bestMetric = uint.MaxValue;
+                for (int i = 0; i < count; i++)
+                {
+                    var row = (MibIpForwardRow?)Marshal.PtrToStructure(rowPtr, typeof(MibIpForwardRow));
+                    if (row is not MibIpForwardRow r) break;
+                    rowPtr = IntPtr.Add(rowPtr, rowSize);
+
+                    if (r.dwForwardDest == 0 && r.dwForwardMask == 0 && r.dwForwardNextHop != 0 &&
+                        r.dwForwardMetric1 < bestMetric)
+                    {
+                        bestMetric = r.dwForwardMetric1;
+                        bestIndex = (int)r.dwForwardIfIndex;
+                    }
+                }
+                return bestIndex;
             }
             finally
             {

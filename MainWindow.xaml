@@ -4,7 +4,7 @@
         xmlns:local="clr-namespace:NetworkSwitcherWidget"
         Title="Network Switcher Widget"
         Icon="pack://application:,,,/logo.ico"
-        Width="390" Height="550"
+        Width="390" Height="476"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -80,180 +80,192 @@
         </Style>
     </Window.Resources>
 
-    <Border Margin="10" CornerRadius="16" Background="{StaticResource CardBg}"
-            BorderBrush="{StaticResource CardBorder}" BorderThickness="1" Effect="{StaticResource CardShadow}">
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
+    <Grid>
+        <Border Margin="10" CornerRadius="16" Background="{StaticResource CardBg}"
+                BorderBrush="{StaticResource CardBorder}" BorderThickness="1" Effect="{StaticResource CardShadow}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-            <!-- Title bar -->
-            <Border Grid.Row="0" Background="#FF232634" CornerRadius="16,16,0,0" Padding="14,8">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Orientation="Horizontal">
-                        <Image Source="pack://application:,,,/logo.ico" Width="18" Height="18"
-                               VerticalAlignment="Center" Stretch="Uniform"/>
-                        <TextBlock x:Name="TbTitle" Text="Network Switcher" Margin="8,0,0,0"
-                                   FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="2" Orientation="Horizontal">
-                        <Button x:Name="BtnRefresh" Style="{StaticResource IconButton}" Content="⟳" ToolTip="Refresh now"
-                                Click="Refresh_Click"/>
-                        <Button x:Name="BtnAbout" Style="{StaticResource IconButton}" Content="ⓘ" ToolTip="About"
-                                Margin="4,0,0,0" Click="About_Click"/>
-                        <Button x:Name="BtnSettings" Style="{StaticResource IconButton}" Content="⚙" ToolTip="Gateway settings"
-                                Margin="4,0,0,0" Click="Settings_Click"/>
-                        <Button x:Name="BtnClose" Style="{StaticResource IconButton}" Content="✕" ToolTip="Close"
-                                Margin="4,0,0,0" Click="Close_Click"/>
-                    </StackPanel>
-                </Grid>
-            </Border>
-
-            <!-- Update notification -->
-            <Border x:Name="UpdateBanner" Grid.Row="1" Visibility="Collapsed"
-                    Background="#FF1E2A3D" BorderBrush="{StaticResource AccentDim}" BorderThickness="0,0,0,1"
-                    Padding="12,7">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="⬆" Foreground="{StaticResource Accent}"
-                               FontFamily="Segoe UI" FontSize="13" FontWeight="Bold" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="TbUpdateText" Grid.Column="1" Margin="8,0,8,0"
-                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                               Foreground="{StaticResource TextPrimary}" FontFamily="Segoe UI"
-                               FontSize="11.5" FontWeight="SemiBold"/>
-                    <Button x:Name="BtnUpdateNow" Grid.Column="2" Style="{StaticResource SmallBtn}"
-                            Content="Update" Click="UpdateNow_Click" Margin="0,0,2,0"/>
-                    <Button x:Name="BtnUpdateLater" Grid.Column="3" Style="{StaticResource IconButton}"
-                            Content="✕" FontSize="10" Click="UpdateLater_Click"/>
-                </Grid>
-            </Border>
-
-            <!-- Body -->
-            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="16,12,16,8">
-                    <!-- PC name -->
+                <!-- Title bar -->
+                <Border Grid.Row="0" Background="#FF232634" CornerRadius="16,16,0,0" Padding="14,8">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Ellipse Grid.Column="0" Width="8" Height="8" Fill="{StaticResource TextGood}" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="TbMachine" Grid.Column="1" Margin="8,0,0,0" Text="PC"
-                                   FontFamily="Segoe UI" FontSize="17" FontWeight="Bold"
-                                   Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
-                    </Grid>
-
-                    <!-- Network adapter -->
-                    <TextBlock x:Name="TbLabelCard" Text="NETWORK CARD" Style="{StaticResource FieldLabel}" FontWeight="SemiBold" Margin="0,12,0,0"/>
-                    <ComboBox x:Name="CboAdapter" Style="{StaticResource DarkCombo}" Margin="0,4,0,0"
-                              SelectionChanged="Adapter_SelectionChanged"/>
-
-                    <!-- Gateway line -->
-                    <TextBlock x:Name="TbLabelGateway" Text="GATEWAY" Style="{StaticResource FieldLabel}" FontWeight="SemiBold" Margin="0,10,0,0"/>
-                    <ComboBox x:Name="CboGateway" Style="{StaticResource DarkCombo}" Margin="0,4,0,0"
-                              SelectionChanged="Gateway_SelectionChanged"/>
-                    <TextBlock x:Name="TbCurrentLine" Foreground="{StaticResource TextMuted}" FontFamily="Segoe UI"
-                               FontSize="10.5" Margin="0,3,0,0"/>
-
-                    <!-- PC IP -->
-                    <TextBlock x:Name="TbLabelIp" Text="PC IP ADDRESS" Style="{StaticResource FieldLabel}" FontWeight="SemiBold" Margin="0,10,0,0"/>
-                    <Grid Margin="0,4,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="TbIp" Grid.Column="0" Foreground="{StaticResource TextPrimary}"
-                                   FontFamily="Consolas" FontSize="14" VerticalAlignment="Center"/>
-                        <Button x:Name="BtnChangeIp" Grid.Column="1" Style="{StaticResource SmallBtn}"
-                                Content="Change" Click="ChangeIp_Click"/>
-                    </Grid>
-
-                    <!-- Public (WAN) IP -->
-                    <TextBlock x:Name="TbLabelPublicIp" Text="PUBLIC IP ADDRESS" Style="{StaticResource FieldLabel}" FontWeight="SemiBold" Margin="0,10,0,0"/>
-                    <Grid Margin="0,4,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="TbPublicIp" Grid.Column="0" Foreground="{StaticResource TextPrimary}"
-                                   FontFamily="Consolas" FontSize="14" VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis"/>
-                        <Border Grid.Column="1" Background="{StaticResource AccentDim}" CornerRadius="4"
-                                Padding="6,2" VerticalAlignment="Center">
-                            <TextBlock Text="WAN" FontFamily="Segoe UI" FontSize="9" FontWeight="SemiBold"
-                                       Foreground="{StaticResource Accent}"/>
-                        </Border>
-                    </Grid>
-
-                    <!-- Activity chart -->
-                    <TextBlock x:Name="TbLabelActivity" Text="NETWORK ACTIVITY" Style="{StaticResource FieldLabel}" FontWeight="SemiBold" Margin="0,12,0,0"/>
-                    <Border Margin="0,4,0,0" Height="90" CornerRadius="8" Background="#FF14161D"
-                            BorderBrush="{StaticResource CardBorder}" BorderThickness="1" ClipToBounds="True">
-                        <local:SpeedChart x:Name="Chart" Margin="6,4"/>
-                    </Border>
-
-                    <Grid Margin="0,4,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Orientation="Horizontal">
-                            <Border Width="10" Height="3" CornerRadius="1.5" Background="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBlock x:Name="TbDown" Text="↓ 0 Kbps"
-                                       Foreground="{StaticResource Accent}" FontFamily="Consolas" FontSize="12" FontWeight="SemiBold"/>
+                            <Image Source="pack://application:,,,/logo.ico" Width="18" Height="18"
+                                   VerticalAlignment="Center" Stretch="Uniform"/>
+                            <TextBlock x:Name="TbTitle" Text="Network Switcher" Margin="8,0,0,0"
+                                       FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Border Width="10" Height="3" CornerRadius="1.5" Background="{StaticResource TextGood}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBlock x:Name="TbUp" Text="↑ 0 Kbps"
-                                       Foreground="{StaticResource TextGood}" FontFamily="Consolas" FontSize="12" FontWeight="SemiBold"/>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal">
+                            <Button x:Name="BtnRefresh" Style="{StaticResource IconButton}" Content="⟳" ToolTip="Refresh now"
+                                    Click="Refresh_Click"/>
+                            <Button x:Name="BtnAbout" Style="{StaticResource IconButton}" Content="ⓘ" ToolTip="About"
+                                    Margin="4,0,0,0" Click="About_Click"/>
+                            <Button x:Name="BtnSettings" Style="{StaticResource IconButton}" Content="⚙" ToolTip="Gateway settings"
+                                    Margin="4,0,0,0" Click="Settings_Click"/>
+                            <Button x:Name="BtnClose" Style="{StaticResource IconButton}" Content="✕" ToolTip="Close"
+                                    Margin="4,0,0,0" Click="Close_Click"/>
                         </StackPanel>
                     </Grid>
-                </StackPanel>
-            </ScrollViewer>
+                </Border>
 
-            <!-- Status bar -->
-            <Border Grid.Row="3" Background="#FF1C1E26" CornerRadius="0,0,16,16" Padding="16,10,16,12">
-                <StackPanel>
+                <!-- Update notification -->
+                <Border x:Name="UpdateBanner" Grid.Row="1" Visibility="Collapsed"
+                        Background="#FF1E2A3D" BorderBrush="{StaticResource AccentDim}" BorderThickness="0,0,0,1"
+                        Padding="12,7">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="TbStatus" Grid.Column="0" Text="●" Foreground="{StaticResource TextGood}"
-                                   FontFamily="Segoe UI" FontSize="10" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="TbStatusText" Grid.Column="1" Text="Ready" Margin="7,0,0,0"
-                                   Foreground="{StaticResource TextMuted}" FontFamily="Segoe UI" FontSize="10.5"
-                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Grid.Column="0" Text="⬆" Foreground="{StaticResource Accent}"
+                                   FontFamily="Segoe UI" FontSize="13" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TbUpdateText" Grid.Column="1" Margin="8,0,8,0"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource TextPrimary}" FontFamily="Segoe UI"
+                                   FontSize="11.5" FontWeight="SemiBold"/>
+                        <Button x:Name="BtnUpdateNow" Grid.Column="2" Style="{StaticResource SmallBtn}"
+                                Content="Update" Click="UpdateNow_Click" Margin="0,0,2,0"/>
+                        <Button x:Name="BtnUpdateLater" Grid.Column="3" Style="{StaticResource IconButton}"
+                                Content="✕" FontSize="10" Click="UpdateLater_Click"/>
                     </Grid>
+                </Border>
 
-                    <Border Height="1" Background="#FF2A2F3D" Margin="0,8,0,8"/>
+                <!-- Body -->
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="16,12,16,8">
+                        <!-- PC name -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Ellipse Grid.Column="0" Width="8" Height="8" Fill="{StaticResource TextGood}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TbMachine" Grid.Column="1" Margin="8,0,0,0" Text="PC"
+                                       FontFamily="Segoe UI" FontSize="17" FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                        </Grid>
 
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                        <TextBlock Text="◆" Foreground="{StaticResource Accent}" FontSize="8"
-                                   VerticalAlignment="Center" Margin="0,0,7,0"/>
-                        <TextBlock x:Name="TbCredit" Text="Designed &amp; Developed By Eng. Mohamed Khairy"
-                                   Foreground="{StaticResource TextPrimary}" Opacity="0.9"
-                                   FontFamily="Segoe UI" FontSize="11" FontWeight="Medium"
-                                   TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="◆" Foreground="{StaticResource Accent}" FontSize="8"
-                                   VerticalAlignment="Center" Margin="7,0,0,0"/>
+                        <!-- Network adapter -->
+                        <TextBlock x:Name="TbLabelCard" Text="NETWORK CARD" Style="{StaticResource FieldLabel}" FontWeight="SemiBold" Margin="0,12,0,0"/>
+                        <ComboBox x:Name="CboAdapter" Style="{StaticResource DarkCombo}" Margin="0,4,0,0"
+                                  SelectionChanged="Adapter_SelectionChanged"/>
+
+                        <!-- Gateway line -->
+                        <TextBlock x:Name="TbLabelGateway" Text="GATEWAY" Style="{StaticResource FieldLabel}" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                        <ComboBox x:Name="CboGateway" Style="{StaticResource DarkCombo}" Margin="0,4,0,0"
+                                  SelectionChanged="Gateway_SelectionChanged"/>
+                        <TextBlock x:Name="TbCurrentLine" Foreground="{StaticResource TextMuted}" FontFamily="Segoe UI"
+                                   FontSize="10.5" Margin="0,3,0,0"/>
+
+                        <!-- PC IP -->
+                        <TextBlock x:Name="TbLabelIp" Text="PC IP ADDRESS" Style="{StaticResource FieldLabel}" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="TbIp" Grid.Column="0" Foreground="{StaticResource TextPrimary}"
+                                       FontFamily="Consolas" FontSize="14" VerticalAlignment="Center"/>
+                            <Button x:Name="BtnChangeIp" Grid.Column="1" Style="{StaticResource SmallBtn}"
+                                    Content="Change" Click="ChangeIp_Click"/>
+                        </Grid>
+
+                        <!-- Public (WAN) IP + ISP -->
+                        <TextBlock x:Name="TbLabelPublicIp" Text="PUBLIC IP ADDRESS" Style="{StaticResource FieldLabel}" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock x:Name="TbPublicIp" Foreground="{StaticResource TextPrimary}"
+                                           FontFamily="Consolas" FontSize="14" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="TbIsp" Margin="0,1,0,0" Visibility="Collapsed"
+                                           Foreground="{StaticResource TextMuted}" FontFamily="Segoe UI"
+                                           FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <Border Grid.Column="1" Background="{StaticResource AccentDim}" CornerRadius="4"
+                                    Padding="6,2" VerticalAlignment="Top" Margin="0,2,0,0">
+                                <TextBlock Text="WAN" FontFamily="Segoe UI" FontSize="9" FontWeight="SemiBold"
+                                           Foreground="{StaticResource Accent}"/>
+                            </Border>
+                        </Grid>
+
+                        <!-- Connection quality -->
+                        <TextBlock x:Name="TbLabelQuality" Text="CONNECTION QUALITY" Style="{StaticResource FieldLabel}" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                <TextBlock x:Name="TbQualityLevel" Text="Not tested yet" Foreground="{StaticResource TextMuted}"
+                                           FontFamily="Segoe UI" FontSize="11.5" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="TbQualityDetail" Foreground="{StaticResource TextMuted}"
+                                           FontFamily="Segoe UI" FontSize="10" Margin="0,1,0,0"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <Button x:Name="BtnQualityTest" Grid.Column="1" Style="{StaticResource SmallBtn}"
+                                    Content="Test" Click="QualityTest_Click" VerticalAlignment="Center"/>
+                        </Grid>
                     </StackPanel>
-                </StackPanel>
-            </Border>
-        </Grid>
-    </Border>
+                </ScrollViewer>
+
+                <!-- Status bar -->
+                <Border Grid.Row="3" Background="#FF1C1E26" CornerRadius="0,0,16,16" Padding="16,10,16,12">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="TbStatus" Grid.Column="0" Text="●" Foreground="{StaticResource TextGood}"
+                                       FontFamily="Segoe UI" FontSize="10" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TbStatusText" Grid.Column="1" Text="Ready" Margin="7,0,0,0"
+                                       Foreground="{StaticResource TextMuted}" FontFamily="Segoe UI" FontSize="10.5"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </Grid>
+
+                        <Border Height="1" Background="#FF2A2F3D" Margin="0,8,0,8"/>
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBlock Text="◆" Foreground="{StaticResource Accent}" FontSize="8"
+                                       VerticalAlignment="Center" Margin="0,0,7,0"/>
+                            <TextBlock x:Name="TbCredit" Text="Designed &amp; Developed By Eng. Mohamed Khairy"
+                                       Foreground="{StaticResource TextPrimary}" Opacity="0.9"
+                                       FontFamily="Segoe UI" FontSize="11" FontWeight="Medium"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="◆" Foreground="{StaticResource Accent}" FontSize="8"
+                                       VerticalAlignment="Center" Margin="7,0,0,0"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Activity drawer handle: hover near this edge (or click) to open the side panel -->
+        <Border x:Name="ActivityHandle" Width="18" Height="72" HorizontalAlignment="Left" VerticalAlignment="Center"
+                Background="{StaticResource AccentDim}" CornerRadius="0,9,9,0" Cursor="Hand"
+                ToolTip="Network activity" MouseEnter="ActivityHandle_MouseEnter"
+                MouseLeftButtonUp="ActivityHandle_Click">
+            <TextBlock x:Name="TbActivityGlyph" Text="‹" Foreground="{StaticResource Accent}"
+                       FontFamily="Segoe UI" FontSize="16" FontWeight="Bold"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+    </Grid>
 </Window>
