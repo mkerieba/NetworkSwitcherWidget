@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace NetworkSwitcherWidget
 {
@@ -32,8 +33,11 @@ namespace NetworkSwitcherWidget
         private string? _publicIp;
         private bool _publicIpBusy;
         private string? _publicIsp;
+        private string _publicIspDomain = "";
         private string _ispForIp = "";
         private DateTime _ispLastAttemptUtc = DateTime.MinValue;
+        private ImageSource? _publicIspLogo;
+        private string _logoForDomain = "";
 
         private DateTime _lastPanelHoverUtc = DateTime.MinValue;
         private bool _qualityTestRunning;
@@ -291,12 +295,48 @@ namespace NetworkSwitcherWidget
         {
             if (!string.IsNullOrEmpty(_publicIsp))
             {
-                TbIsp.Text = Loc.Format("IspLabel", _publicIsp);
-                TbIsp.Visibility = Visibility.Visible;
+                TbIsp.Text = _publicIsp;
+                if (_publicIspLogo is not null)
+                {
+                    ImgIspLogo.Source = _publicIspLogo;
+                    ImgIspLogo.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    ImgIspLogo.Source = null;
+                    ImgIspLogo.Visibility = Visibility.Collapsed;
+                }
+                IspRow.Visibility = Visibility.Visible;
+                IspRow.ToolTip = string.IsNullOrEmpty(_publicIspDomain)
+                    ? _publicIsp
+                    : $"{_publicIsp} · {_publicIspDomain}";
             }
             else
             {
-                TbIsp.Visibility = Visibility.Collapsed;
+                IspRow.Visibility = Visibility.Collapsed;
+                ImgIspLogo.Source = null;
+            }
+        }
+
+        private static ImageSource? TryCreateImage(byte[]? data)
+        {
+            if (data is null || data.Length == 0) return null;
+            try
+            {
+                var image = new BitmapImage();
+                using (var stream = new MemoryStream(data))
+                {
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.StreamSource = stream;
+                    image.EndInit();
+                }
+                image.Freeze();
+                return image;
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -320,17 +360,40 @@ namespace NetworkSwitcherWidget
                         System.Media.SystemSounds.Exclamation.Play();
                         RefreshStatus(Loc.Format("StatusPublicIpChanged", previous, ip), false);
                     }
+                    if (previous != ip)
+                    {
+                        _publicIsp = null;
+                        _publicIspDomain = "";
+                        _publicIspLogo = null;
+                        _logoForDomain = "";
+                    }
 
                     // Look up the ISP that owns this public IP; retry if it failed.
                     bool needIsp = _publicIsp is null || _publicIsp.Length == 0 || _ispForIp != ip;
                     if (needIsp && (DateTime.UtcNow - _ispLastAttemptUtc).TotalSeconds >= 5)
                     {
                         _ispLastAttemptUtc = DateTime.UtcNow;
-                        string isp = await PublicIpService.GetIspAsync(ip);
+                        IspInfo info = await PublicIpService.GetIspInfoAsync(ip);
                         if (_publicIp == ip)
                         {
-                            _publicIsp = isp;
+                            _publicIsp = info.Name;
+                            _publicIspDomain = info.Domain;
                             _ispForIp = ip;
+
+                            if (!string.IsNullOrEmpty(info.Domain) && _logoForDomain != info.Domain)
+                            {
+                                byte[]? logoBytes = await PublicIpService.GetIspLogoAsync(info.Domain);
+                                if (_publicIp == ip)
+                                {
+                                    _publicIspLogo = TryCreateImage(logoBytes);
+                                    _logoForDomain = info.Domain;
+                                }
+                            }
+                            else if (string.IsNullOrEmpty(info.Domain))
+                            {
+                                _publicIspLogo = null;
+                                _logoForDomain = "";
+                            }
                             RenderIsp();
                         }
                     }

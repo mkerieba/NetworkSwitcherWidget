@@ -4,6 +4,25 @@ All notable changes to Network Switcher Widget are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - 2026-12-29
+
+### Added
+
+- **ISP provider logo** next to the ISP name under the public IP address (the
+  provider's website domain comes from `ipwho.is` and its logo/favicon is loaded
+  from public icon services), replacing the "ISP:" text label.
+- Top-5 application rows now show the **installed Windows application name**
+  (from the executable's version information, e.g. `Google Chrome`,
+  `Windows Explorer`, `Host Process for Windows Services`) together with the
+  app/company **logo** (the icon embedded in the executable).
+- Components that ship with Windows setup / Windows updates are detected as
+  system apps and displayed with the **Microsoft logo**.
+
+### Changed
+
+- The executable file that performs the network activity is now shown in the
+  app row **tooltip** instead of in the row label.
+
 ## [1.4.0] - 2026-12-29
 
 ### Added

@@ -194,9 +194,15 @@
                                 <TextBlock x:Name="TbPublicIp" Foreground="{StaticResource TextPrimary}"
                                            FontFamily="Consolas" FontSize="14" VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis"/>
-                                <TextBlock x:Name="TbIsp" Margin="0,1,0,0" Visibility="Collapsed"
-                                           Foreground="{StaticResource TextMuted}" FontFamily="Segoe UI"
-                                           FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                                <StackPanel x:Name="IspRow" Orientation="Horizontal" Margin="0,2,0,0"
+                                            Visibility="Collapsed">
+                                    <Image x:Name="ImgIspLogo" Height="16" MaxWidth="72" Stretch="Uniform"
+                                           VerticalAlignment="Center" Margin="0,0,6,0"
+                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock x:Name="TbIsp" Foreground="{StaticResource TextMuted}"
+                                               FontFamily="Segoe UI" FontSize="10.5" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
                             </StackPanel>
                             <Border Grid.Column="1" Background="{StaticResource AccentDim}" CornerRadius="4"
                                     Padding="6,2" VerticalAlignment="Top" Margin="0,2,0,0">

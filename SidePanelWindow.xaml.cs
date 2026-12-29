@@ -20,8 +20,10 @@ namespace NetworkSwitcherWidget
         {
             public int Pid = -1;
             public string Name = "";
-            public string FileName = "";
+            public string AppName = "";
             public string FilePath = "";
+            public bool IsSystem;
+            public ImageSource? Icon;
             public double Speed;
         }
 
@@ -31,6 +33,8 @@ namespace NetworkSwitcherWidget
         private readonly TextBlock[] _downValues = new TextBlock[5];
         private readonly TextBlock[] _upNames = new TextBlock[5];
         private readonly TextBlock[] _upValues = new TextBlock[5];
+        private readonly Image[] _downIcons = new Image[5];
+        private readonly Image[] _upIcons = new Image[5];
 
         private ActivityHistory? _history;
         private HistoryRange _range = HistoryRange.Last30Minutes;
@@ -47,8 +51,8 @@ namespace NetworkSwitcherWidget
                 _downSlots[i] = new Slot();
                 _upSlots[i] = new Slot();
             }
-            BuildLegend(LegendDown, _downNames, _downValues);
-            BuildLegend(LegendUp, _upNames, _upValues);
+            BuildLegend(LegendDown, _downNames, _downValues, _downIcons);
+            BuildLegend(LegendUp, _upNames, _upValues, _upIcons);
             ApplyLanguage();
         }
 
@@ -57,13 +61,14 @@ namespace NetworkSwitcherWidget
             _history = history;
         }
 
-        private void BuildLegend(StackPanel container, TextBlock[] names, TextBlock[] values)
+        private void BuildLegend(StackPanel container, TextBlock[] names, TextBlock[] values, Image[] icons)
         {
             var nameBrush = (Brush)FindResource("TextPrimary");
             var valueBrush = (Brush)FindResource("TextMuted");
             for (int i = 0; i < 5; i++)
             {
                 var row = new Grid { Margin = new Thickness(0, 2, 0, 0) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -77,16 +82,27 @@ namespace NetworkSwitcherWidget
                 };
                 Grid.SetColumn(dot, 0);
 
+                var icon = new Image
+                {
+                    Width = 15,
+                    Height = 15,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(6, 0, 4, 0),
+                    Visibility = Visibility.Collapsed
+                };
+                RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
+                Grid.SetColumn(icon, 1);
+
                 var name = new TextBlock
                 {
                     FontFamily = new FontFamily("Segoe UI"),
                     FontSize = 10.5,
                     Foreground = nameBrush,
-                    Margin = new Thickness(6, 0, 6, 0),
+                    Margin = new Thickness(0, 0, 6, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 };
-                Grid.SetColumn(name, 1);
+                Grid.SetColumn(name, 2);
 
                 var value = new TextBlock
                 {
@@ -95,15 +111,17 @@ namespace NetworkSwitcherWidget
                     Foreground = valueBrush,
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                Grid.SetColumn(value, 2);
+                Grid.SetColumn(value, 3);
 
                 row.Children.Add(dot);
+                row.Children.Add(icon);
                 row.Children.Add(name);
                 row.Children.Add(value);
                 container.Children.Add(row);
 
                 names[i] = name;
                 values[i] = value;
+                icons[i] = icon;
             }
         }
 
@@ -124,8 +142,8 @@ namespace NetworkSwitcherWidget
             RangeOpt24h.Content = Loc.Get("HistoryRange24h");
             RangeOpt1w.Content = Loc.Get("HistoryRange1w");
             UpdateRangeButton();
-            FillLegend(_downSlots, _downNames, _downValues);
-            FillLegend(_upSlots, _upNames, _upValues);
+            FillLegend(_downSlots, _downNames, _downValues, _downIcons);
+            FillLegend(_upSlots, _upNames, _upValues, _upIcons);
             if (IsHistoryOpen) RefreshHistory();
         }
 
@@ -146,13 +164,13 @@ namespace NetworkSwitcherWidget
 
         public void PushApps(IReadOnlyList<ProcessNetUsage> apps)
         {
-            UpdateAppChart(apps, download: true, _downSlots, TopDownChart, _downNames, _downValues);
-            UpdateAppChart(apps, download: false, _upSlots, TopUpChart, _upNames, _upValues);
+            UpdateAppChart(apps, download: true, _downSlots, TopDownChart, _downNames, _downValues, _downIcons);
+            UpdateAppChart(apps, download: false, _upSlots, TopUpChart, _upNames, _upValues, _upIcons);
         }
 
         private void UpdateAppChart(
             IReadOnlyList<ProcessNetUsage> apps, bool download,
-            Slot[] slots, MultiLineChart chart, TextBlock[] names, TextBlock[] values)
+            Slot[] slots, MultiLineChart chart, TextBlock[] names, TextBlock[] values, Image[] icons)
         {
             // Rank the applications by their average speed over the last 10 seconds.
             var top = new List<ProcessNetUsage>();
@@ -176,8 +194,10 @@ namespace NetworkSwitcherWidget
                 if (slots[i].Pid >= 0) reset[i] = true;
                 slots[i].Pid = -1;
                 slots[i].Name = "";
-                slots[i].FileName = "";
+                slots[i].AppName = "";
                 slots[i].FilePath = "";
+                slots[i].IsSystem = false;
+                slots[i].Icon = null;
             }
 
             // Fill free slots with the new entries.
@@ -188,8 +208,10 @@ namespace NetworkSwitcherWidget
                 if (free < 0) break;
                 slots[free].Pid = app.Pid;
                 slots[free].Name = app.Name;
-                slots[free].FileName = app.FileName;
+                slots[free].AppName = string.IsNullOrEmpty(app.AppName) ? app.Name : app.AppName;
                 slots[free].FilePath = app.FilePath;
+                slots[free].IsSystem = app.IsSystem;
+                slots[free].Icon = AppIconProvider.GetIcon(app.Name, app.FilePath, app.IsSystem);
                 reset[free] = true;
                 assigned.Add(app.Pid);
             }
@@ -212,25 +234,29 @@ namespace NetworkSwitcherWidget
             }
 
             chart.Push(sample, reset);
-            FillLegend(slots, names, values);
+            FillLegend(slots, names, values, icons);
         }
 
-        private static string FormatAppName(Slot slot)
-        {
-            if (string.IsNullOrEmpty(slot.FileName)) return slot.Name;
-            return $"{slot.Name} ({slot.FileName})";
-        }
-
-        private static void FillLegend(Slot[] slots, TextBlock[] names, TextBlock[] values)
+        private static void FillLegend(Slot[] slots, TextBlock[] names, TextBlock[] values, Image[] icons)
         {
             for (int i = 0; i < 5; i++)
             {
                 bool has = slots[i].Pid >= 0;
-                names[i].Text = has ? FormatAppName(slots[i]) : Loc.Get("SideNoApp");
+                names[i].Text = has ? slots[i].AppName : Loc.Get("SideNoApp");
                 names[i].ToolTip = has && !string.IsNullOrEmpty(slots[i].FilePath)
                     ? slots[i].FilePath
                     : null;
                 values[i].Text = has && slots[i].Speed > 0 ? FormatSpeed(slots[i].Speed) : "";
+                if (has && slots[i].Icon is not null)
+                {
+                    icons[i].Source = slots[i].Icon;
+                    icons[i].Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    icons[i].Source = null;
+                    icons[i].Visibility = Visibility.Collapsed;
+                }
             }
         }
 

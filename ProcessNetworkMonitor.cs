@@ -20,9 +20,14 @@ namespace NetworkSwitcherWidget
     public sealed class ProcessNetUsage
     {
         public int Pid { get; init; }
+        /// <summary>Process name (e.g. chrome).</summary>
         public string Name { get; init; } = "";
+        /// <summary>Installed application display name (e.g. Google Chrome).</summary>
+        public string AppName { get; init; } = "";
         public string FileName { get; init; } = "";
         public string FilePath { get; init; } = "";
+        /// <summary>True for components that ship with Windows (setup/updates).</summary>
+        public bool IsSystem { get; init; }
         public double DownloadKbps { get; init; }
         public double UploadKbps { get; init; }
     }
@@ -48,8 +53,10 @@ namespace NetworkSwitcherWidget
         private sealed class ProcInfo
         {
             public string Name = "";
+            public string AppName = "";
             public string FileName = "";
             public string FilePath = "";
+            public bool IsSystem;
         }
 
         private sealed class RollingWindow
@@ -244,8 +251,10 @@ namespace NetworkSwitcherWidget
                         {
                             Pid = pid,
                             Name = info.Name,
+                            AppName = info.AppName,
                             FileName = info.FileName,
                             FilePath = info.FilePath,
+                            IsSystem = info.IsSystem,
                             DownloadKbps = downAvg,
                             UploadKbps = upAvg
                         });
@@ -275,6 +284,13 @@ namespace NetworkSwitcherWidget
             catch { }
         }
 
+        private static readonly HashSet<string> KnownSystemProcessNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "System", "Idle", "Registry", "Memory Compression", "Secure System",
+            "System Interrupts", "smss", "csrss", "wininit", "services", "lsass",
+            "winlogon", "fontdrvhost", "dwm", "sihost", "taskhostw"
+        };
+
         private static ProcInfo ResolveInfo(int pid)
         {
             try
@@ -292,11 +308,55 @@ namespace NetworkSwitcherWidget
                     catch { }
                 }
 
-                return new ProcInfo { Name = name, FileName = file, FilePath = path };
+                // Installed application display name from the executable's
+                // version information (e.g. "Google Chrome", "Windows Explorer").
+                string appName = "";
+                if (!string.IsNullOrEmpty(path))
+                {
+                    try
+                    {
+                        var version = FileVersionInfo.GetVersionInfo(path);
+                        appName = (version.FileDescription ?? "").Trim();
+                        if (string.IsNullOrEmpty(appName))
+                            appName = (version.ProductName ?? "").Trim();
+                    }
+                    catch { }
+                }
+                if (string.IsNullOrEmpty(appName))
+                    appName = name;
+
+                bool isSystem;
+                if (!string.IsNullOrEmpty(path))
+                {
+                    string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                    isSystem = !string.IsNullOrEmpty(windowsDir) &&
+                               path.StartsWith(windowsDir + Path.DirectorySeparatorChar,
+                                   StringComparison.OrdinalIgnoreCase);
+                }
+                else
+                {
+                    isSystem = KnownSystemProcessNames.Contains(name);
+                }
+
+                return new ProcInfo
+                {
+                    Name = name,
+                    AppName = appName,
+                    FileName = file,
+                    FilePath = path,
+                    IsSystem = isSystem
+                };
             }
             catch
             {
-                return new ProcInfo { Name = $"PID {pid}", FileName = "", FilePath = "" };
+                return new ProcInfo
+                {
+                    Name = $"PID {pid}",
+                    AppName = $"PID {pid}",
+                    FileName = "",
+                    FilePath = "",
+                    IsSystem = false
+                };
             }
         }
 
