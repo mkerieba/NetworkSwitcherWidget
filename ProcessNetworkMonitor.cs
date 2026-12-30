@@ -28,8 +28,13 @@ namespace NetworkSwitcherWidget
         public string FilePath { get; init; } = "";
         /// <summary>True for components that ship with Windows (setup/updates).</summary>
         public bool IsSystem { get; init; }
+        /// <summary>10-second average download speed (used by the live top-5 list).</summary>
         public double DownloadKbps { get; init; }
+        /// <summary>10-second average upload speed (used by the live top-5 list).</summary>
         public double UploadKbps { get; init; }
+        /// <summary>Instantaneous speed for the current second (used by activity history).</summary>
+        public double DownloadKbpsNow { get; init; }
+        public double UploadKbpsNow { get; init; }
     }
 
     /// <summary>
@@ -183,6 +188,8 @@ namespace NetworkSwitcherWidget
                     long tick = ++_tick;
 
                     var activePids = new HashSet<int>();
+                    var nowDown = new Dictionary<int, double>();
+                    var nowUp = new Dictionary<int, double>();
                     foreach (var pair in _live)
                     {
                         int pid = pair.Key;
@@ -201,6 +208,8 @@ namespace NetworkSwitcherWidget
 
                         double downKbps = deltaRx * 8.0 / 1000.0 / seconds;
                         double upKbps = deltaTx * 8.0 / 1000.0 / seconds;
+                        nowDown[pid] = downKbps;
+                        nowUp[pid] = upKbps;
 
                         if (!_windows.TryGetValue(pid, out var win))
                         {
@@ -256,7 +265,9 @@ namespace NetworkSwitcherWidget
                             FilePath = info.FilePath,
                             IsSystem = info.IsSystem,
                             DownloadKbps = downAvg,
-                            UploadKbps = upAvg
+                            UploadKbps = upAvg,
+                            DownloadKbpsNow = nowDown.TryGetValue(pid, out double nd) ? nd : 0,
+                            UploadKbpsNow = nowUp.TryGetValue(pid, out double nu) ? nu : 0
                         });
                     }
 
@@ -273,11 +284,10 @@ namespace NetworkSwitcherWidget
                         }
                     }
 
-                    if (list.Count > 0)
-                    {
-                        try { Updated?.Invoke(list); }
-                        catch { }
-                    }
+                    // Always report (an empty list means no application traffic in
+                    // the last 10 seconds, so listeners can clear stale entries).
+                    try { Updated?.Invoke(list); }
+                    catch { }
                 }
             }
             catch (OperationCanceledException) { }

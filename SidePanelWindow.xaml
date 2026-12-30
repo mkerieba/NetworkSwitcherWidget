@@ -145,18 +145,20 @@
                     <StackPanel x:Name="LegendUp" Margin="2,6,2,0"/>
                 </StackPanel>
 
-                <!-- Activity history overlay -->
+                <!-- Activity history overlay: same three-section layout as the live view -->
                 <Grid x:Name="HistoryView" Grid.Row="0" Grid.RowSpan="6" Visibility="Collapsed"
                       Background="{StaticResource CardBg}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
+                    <!-- Header -->
                     <Grid Grid.Row="0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -172,10 +174,17 @@
                                 Click="HistoryClose_Click" Content="Close"/>
                     </Grid>
 
-                    <!-- Range selector + popup menu -->
-                    <Grid Grid.Row="1" Margin="0,10,0,0">
-                        <Button x:Name="BtnRange" HorizontalAlignment="Left" Style="{StaticResource PanelBtn}"
-                                Click="Range_Click" Content="Last 30 minutes"/>
+                    <!-- Range selector + popup menu + peak speeds -->
+                    <Grid Grid.Row="1" Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="BtnRange" Grid.Column="0" HorizontalAlignment="Left"
+                                Style="{StaticResource PanelBtn}" Click="Range_Click" Content="Last 30 minutes"/>
+                        <TextBlock x:Name="TbHistStats" Grid.Column="1" Margin="10,0,0,0" HorizontalAlignment="Right"
+                                   VerticalAlignment="Center" FontFamily="Segoe UI" FontSize="10"
+                                   Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/>
                         <Popup x:Name="RangePopup" PlacementTarget="{Binding ElementName=BtnRange}"
                                Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
                                PopupAnimation="Slide" Focusable="False">
@@ -196,41 +205,63 @@
                         </Popup>
                     </Grid>
 
-                    <TextBlock x:Name="TbHistStats" Grid.Row="2" Margin="0,8,0,0"
-                               FontFamily="Segoe UI" FontSize="10.5" Foreground="{StaticResource TextMuted}"
-                               TextTrimming="CharacterEllipsis"/>
-
-                    <Border Grid.Row="3" Margin="0,8,0,0" CornerRadius="8" Background="#FF14161D"
-                            BorderBrush="{StaticResource CardBorder}" BorderThickness="1" ClipToBounds="True"
-                            MinHeight="250">
+                    <!-- Total activity chart for the range -->
+                    <Border Grid.Row="2" Margin="0,8,0,0" Height="86" CornerRadius="8" Background="#FF14161D"
+                            BorderBrush="{StaticResource CardBorder}" BorderThickness="1" ClipToBounds="True">
                         <Grid>
-                            <local:HistoryChart x:Name="HistoryChartView" Margin="8,8,8,6"/>
+                            <local:HistoryChart x:Name="HistoryChartView" Margin="6,5"/>
                             <TextBlock x:Name="TbHistEmpty" HorizontalAlignment="Center" VerticalAlignment="Center"
                                        FontFamily="Segoe UI" FontSize="11" Foreground="{StaticResource TextMuted}"
                                        Visibility="Collapsed"/>
                         </Grid>
                     </Border>
 
-                    <Grid Grid.Row="4" Margin="0,4,0,0">
+                    <!-- Axis labels + colours legend -->
+                    <Grid Grid.Row="3" Margin="0,4,0,0">
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="TbHistStart" Grid.Column="0" FontFamily="Consolas" FontSize="9.5"
-                                   Foreground="{StaticResource TextMuted}"/>
-                        <TextBlock x:Name="TbHistEnd" Grid.Column="1" FontFamily="Consolas" FontSize="9.5"
-                                   Foreground="{StaticResource TextMuted}"/>
+                                   Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center"
+                                    VerticalAlignment="Center">
+                            <Border Width="10" Height="3" CornerRadius="1.5" Background="{StaticResource Accent}"
+                                    VerticalAlignment="Center" Margin="0,0,5,0"/>
+                            <TextBlock x:Name="TbHistLegendDown" FontFamily="Segoe UI" FontSize="10"
+                                       Foreground="{StaticResource Accent}" Text="Download"/>
+                            <Border Width="10" Height="3" CornerRadius="1.5" Background="{StaticResource TextGood}"
+                                    VerticalAlignment="Center" Margin="12,0,5,0"/>
+                            <TextBlock x:Name="TbHistLegendUp" FontFamily="Segoe UI" FontSize="10"
+                                       Foreground="{StaticResource TextGood}" Text="Upload"/>
+                        </StackPanel>
+                        <TextBlock x:Name="TbHistEnd" Grid.Column="2" FontFamily="Consolas" FontSize="9.5"
+                                   Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
                     </Grid>
 
-                    <StackPanel Grid.Row="5" Orientation="Horizontal" Margin="0,12,0,0">
-                        <Border Width="12" Height="3" CornerRadius="1.5" Background="{StaticResource Accent}"
-                                VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <TextBlock x:Name="TbHistLegendDown" FontFamily="Segoe UI" FontSize="10.5"
-                                   Foreground="{StaticResource Accent}" Text="Download"/>
-                        <Border Width="12" Height="3" CornerRadius="1.5" Background="{StaticResource TextGood}"
-                                VerticalAlignment="Center" Margin="16,0,6,0"/>
-                        <TextBlock x:Name="TbHistLegendUp" FontFamily="Segoe UI" FontSize="10.5"
-                                   Foreground="{StaticResource TextGood}" Text="Upload"/>
+                    <Border Grid.Row="4" Height="1" Background="#FF2A2F3D" Margin="0,8,0,8"/>
+
+                    <!-- Top download applications for the range -->
+                    <StackPanel Grid.Row="5">
+                        <TextBlock x:Name="TbHistTopDownTitle" Text="TOP 5 APPS · DOWNLOAD" FontFamily="Segoe UI"
+                                   FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
+                        <Border Margin="0,4,0,0" Height="62" CornerRadius="8" Background="#FF14161D"
+                                BorderBrush="{StaticResource CardBorder}" BorderThickness="1" ClipToBounds="True">
+                            <local:HistoryMultiChart x:Name="HistDownChart" Margin="6,4"/>
+                        </Border>
+                        <StackPanel x:Name="HistDownLegend" Margin="2,5,2,0"/>
+                    </StackPanel>
+
+                    <!-- Top upload applications for the range -->
+                    <StackPanel Grid.Row="6" Margin="0,8,0,0">
+                        <TextBlock x:Name="TbHistTopUpTitle" Text="TOP 5 APPS · UPLOAD" FontFamily="Segoe UI"
+                                   FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
+                        <Border Margin="0,4,0,0" Height="62" CornerRadius="8" Background="#FF14161D"
+                                BorderBrush="{StaticResource CardBorder}" BorderThickness="1" ClipToBounds="True">
+                            <local:HistoryMultiChart x:Name="HistUpChart" Margin="6,4"/>
+                        </Border>
+                        <StackPanel x:Name="HistUpLegend" Margin="2,5,2,0"/>
                     </StackPanel>
                 </Grid>
             </Grid>

@@ -4,6 +4,27 @@ All notable changes to Network Switcher Widget are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - 2026-12-30
+
+### Added
+
+- The **History view now uses the same three-section layout as the slide-out
+  side panel**: total activity chart plus **TOP 5 APPS · DOWNLOAD** and
+  **TOP 5 APPS · UPLOAD** charts (with app icons, application names and average
+  speeds) for each time range — last 30 minutes, last hour, last 24 hours and
+  last week.
+- **Per-application history** is recorded and saved at three resolutions
+  (5-second buckets for the last hour, 1-minute buckets for 24 hours,
+  10-minute buckets for 7 days) and restored after a restart.
+
+### Changed
+
+- Top-5 lists in both the live view and the history combine all processes of the
+  same application into a single entry.
+- Small speeds are now shown with one decimal (e.g. `0.4 Kbps`), and transient
+  processes whose executable could not be resolved appear as
+  `Unknown application`.
+
 ## [1.5.0] - 2026-12-29
 
 ### Added

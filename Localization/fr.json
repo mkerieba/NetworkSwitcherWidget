@@ -103,12 +103,12 @@
   "SideNoApp": "—",
   "WhatsNewTitle": "Nouveautés",
   "WhatsNewHeading": "Nouveautés de la version {0}",
-  "WhatsNewVersion": "1.5.0",
+  "WhatsNewVersion": "1.6.0",
   "WhatsNewIntro": "Voici ce qui a été ajouté dans cette mise à jour :",
-  "WhatsNewItem1": "Le logo du fournisseur d'accès s'affiche désormais à côté de son nom au lieu du mot « ISP ».",
-  "WhatsNewItem2": "Le top 5 des applications affiche maintenant le vrai nom de l'application Windows (par ex. « Google Chrome ») avec son icône/logo.",
-  "WhatsNewItem3": "Les composants Windows fournis avec l'installation ou les mises à jour Windows affichent le logo Microsoft.",
-  "WhatsNewItem4": "Le fichier exécutable à l'origine du trafic est affiché dans l'info-bulle de chaque application.",
+  "WhatsNewItem1": "La vue Historique utilise désormais la même disposition que le panneau latéral : activité totale + top 5 des applications en téléchargement et en envoi, pour chaque période.",
+  "WhatsNewItem2": "L'activité par application est enregistrée avec l'historique (30 dernières minutes, dernière heure, 24 dernières heures et dernière semaine).",
+  "WhatsNewItem3": "Les listes top 5 (vue en direct et historique) regroupent tous les processus d'une même application en une seule ligne.",
+  "WhatsNewItem4": "La vue Historique se met à jour en direct lorsqu'elle est ouverte.",
   "SideHistory": "Historique",
   "HistoryTitle": "HISTORIQUE D'ACTIVITÉ",
   "HistoryRange30m": "30 dernières minutes",
@@ -118,5 +118,6 @@
   "HistoryPeak": "Pic : ↓ {0}  ↑ {1}",
   "HistoryDownload": "Descendant",
   "HistoryUpload": "Montant",
-  "HistoryEmpty": "Aucune activité enregistrée"
+  "HistoryEmpty": "Aucune activité enregistrée",
+  "UnknownApp": "Application inconnue"
 }

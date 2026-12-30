@@ -11,30 +11,41 @@ namespace NetworkSwitcherWidget
 {
     /// <summary>
     /// Slide-out side panel: total network activity, top five applications by
-    /// download/upload over the last 10 seconds, and a history view with
-    /// 30-minute / 1-hour / 24-hour / 1-week curves.
+    /// download/upload over the last 10 seconds, and a history view with the
+    /// same three sections for 30 minutes / 1 hour / 24 hours / 1 week.
     /// </summary>
     public partial class SidePanelWindow : Window
     {
         private sealed class Slot
         {
-            public int Pid = -1;
+            public string Key = "";
             public string Name = "";
             public string AppName = "";
             public string FilePath = "";
             public bool IsSystem;
             public ImageSource? Icon;
             public double Speed;
+            public bool Active => !string.IsNullOrEmpty(Key);
         }
 
-        private readonly Slot[] _downSlots = new Slot[5];
-        private readonly Slot[] _upSlots = new Slot[5];
+        private readonly Slot[] _downSlots = NewSlots();
+        private readonly Slot[] _upSlots = NewSlots();
+        private readonly Slot[] _histDownSlots = NewSlots();
+        private readonly Slot[] _histUpSlots = NewSlots();
+
         private readonly TextBlock[] _downNames = new TextBlock[5];
         private readonly TextBlock[] _downValues = new TextBlock[5];
         private readonly TextBlock[] _upNames = new TextBlock[5];
         private readonly TextBlock[] _upValues = new TextBlock[5];
+        private readonly TextBlock[] _histDownNames = new TextBlock[5];
+        private readonly TextBlock[] _histDownValues = new TextBlock[5];
+        private readonly TextBlock[] _histUpNames = new TextBlock[5];
+        private readonly TextBlock[] _histUpValues = new TextBlock[5];
+
         private readonly Image[] _downIcons = new Image[5];
         private readonly Image[] _upIcons = new Image[5];
+        private readonly Image[] _histDownIcons = new Image[5];
+        private readonly Image[] _histUpIcons = new Image[5];
 
         private ActivityHistory? _history;
         private HistoryRange _range = HistoryRange.Last30Minutes;
@@ -43,16 +54,20 @@ namespace NetworkSwitcherWidget
         public bool FromRight { get; private set; }
         public bool IsHistoryOpen => HistoryView.Visibility == Visibility.Visible;
 
+        private static Slot[] NewSlots()
+        {
+            var slots = new Slot[5];
+            for (int i = 0; i < 5; i++) slots[i] = new Slot();
+            return slots;
+        }
+
         public SidePanelWindow()
         {
             InitializeComponent();
-            for (int i = 0; i < 5; i++)
-            {
-                _downSlots[i] = new Slot();
-                _upSlots[i] = new Slot();
-            }
             BuildLegend(LegendDown, _downNames, _downValues, _downIcons);
             BuildLegend(LegendUp, _upNames, _upValues, _upIcons);
+            BuildLegend(HistDownLegend, _histDownNames, _histDownValues, _histDownIcons);
+            BuildLegend(HistUpLegend, _histUpNames, _histUpValues, _histUpIcons);
             ApplyLanguage();
         }
 
@@ -61,7 +76,8 @@ namespace NetworkSwitcherWidget
             _history = history;
         }
 
-        private void BuildLegend(StackPanel container, TextBlock[] names, TextBlock[] values, Image[] icons)
+        private void BuildLegend(
+            StackPanel container, TextBlock[] names, TextBlock[] values, Image[] icons)
         {
             var nameBrush = (Brush)FindResource("TextPrimary");
             var valueBrush = (Brush)FindResource("TextMuted");
@@ -131,6 +147,8 @@ namespace NetworkSwitcherWidget
             TbPanelTitle.Text = Loc.Get("SideActivityTitle");
             TbTopDownTitle.Text = Loc.Get("SideTopDownload");
             TbTopUpTitle.Text = Loc.Get("SideTopUpload");
+            TbHistTopDownTitle.Text = Loc.Get("SideTopDownload");
+            TbHistTopUpTitle.Text = Loc.Get("SideTopUpload");
             BtnHistory.Content = Loc.Get("SideHistory");
             TbHistTitle.Text = Loc.Get("HistoryTitle");
             BtnHistClose.Content = Loc.Get("AboutClose");
@@ -144,6 +162,8 @@ namespace NetworkSwitcherWidget
             UpdateRangeButton();
             FillLegend(_downSlots, _downNames, _downValues, _downIcons);
             FillLegend(_upSlots, _upNames, _upValues, _upIcons);
+            FillLegend(_histDownSlots, _histDownNames, _histDownValues, _histDownIcons);
+            FillLegend(_histUpSlots, _histUpNames, _histUpValues, _histUpIcons);
             if (IsHistoryOpen) RefreshHistory();
         }
 
@@ -162,17 +182,60 @@ namespace NetworkSwitcherWidget
             TbTotalUp.Text = "↑ 0 Kbps";
         }
 
-        public void PushApps(IReadOnlyList<ProcessNetUsage> apps)
+        private static string AppKey(ProcessNetUsage app)
         {
-            UpdateAppChart(apps, download: true, _downSlots, TopDownChart, _downNames, _downValues, _downIcons);
-            UpdateAppChart(apps, download: false, _upSlots, TopUpChart, _upNames, _upValues, _upIcons);
+            return string.IsNullOrEmpty(app.FilePath)
+                ? "n:" + app.Name
+                : app.FilePath.ToLowerInvariant();
         }
 
-        private void UpdateAppChart(
+        public void PushApps(IReadOnlyList<ProcessNetUsage> apps)
+        {
+            // Combine all processes that belong to the same application so each
+            // row represents an installed app rather than a single process.
+            var first = new Dictionary<string, ProcessNetUsage>(StringComparer.OrdinalIgnoreCase);
+            var sums = new Dictionary<string, (double Down, double Up)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var app in apps)
+            {
+                string key = AppKey(app);
+                if (!sums.TryGetValue(key, out var sum))
+                {
+                    first[key] = app;
+                    sums[key] = (app.DownloadKbps, app.UploadKbps);
+                }
+                else
+                {
+                    sums[key] = (sum.Down + app.DownloadKbps, sum.Up + app.UploadKbps);
+                }
+            }
+
+            var combined = new List<ProcessNetUsage>(first.Count);
+            foreach (var pair in first)
+            {
+                var app = pair.Value;
+                var sum = sums[pair.Key];
+                combined.Add(new ProcessNetUsage
+                {
+                    Pid = app.Pid,
+                    Name = app.Name,
+                    AppName = app.AppName,
+                    FileName = app.FileName,
+                    FilePath = app.FilePath,
+                    IsSystem = app.IsSystem,
+                    DownloadKbps = sum.Down,
+                    UploadKbps = sum.Up
+                });
+            }
+
+            UpdateLiveChart(combined, download: true, _downSlots, TopDownChart, _downNames, _downValues, _downIcons);
+            UpdateLiveChart(combined, download: false, _upSlots, TopUpChart, _upNames, _upValues, _upIcons);
+        }
+
+        private void UpdateLiveChart(
             IReadOnlyList<ProcessNetUsage> apps, bool download,
             Slot[] slots, MultiLineChart chart, TextBlock[] names, TextBlock[] values, Image[] icons)
         {
-            // Rank the applications by their average speed over the last 10 seconds.
+            // Rank by the average speed over the last 10 seconds.
             var top = new List<ProcessNetUsage>();
             foreach (var app in apps.OrderByDescending(a => download ? a.DownloadKbps : a.UploadKbps))
             {
@@ -182,49 +245,46 @@ namespace NetworkSwitcherWidget
                 if (top.Count == 5) break;
             }
 
-            var topPids = new HashSet<int>(top.Select(t => t.Pid));
-            var assigned = new HashSet<int>();
+            var topKeys = new HashSet<string>(top.Select(AppKey), StringComparer.OrdinalIgnoreCase);
+            var assigned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool[] reset = new bool[5];
 
             // Keep slots whose application is still in the top five.
             for (int i = 0; i < 5; i++)
             {
-                if (slots[i].Pid >= 0 && topPids.Contains(slots[i].Pid) && assigned.Add(slots[i].Pid))
+                if (slots[i].Active && topKeys.Contains(slots[i].Key) && assigned.Add(slots[i].Key))
                     continue;
-                if (slots[i].Pid >= 0) reset[i] = true;
-                slots[i].Pid = -1;
-                slots[i].Name = "";
-                slots[i].AppName = "";
-                slots[i].FilePath = "";
-                slots[i].IsSystem = false;
-                slots[i].Icon = null;
+                if (slots[i].Active) reset[i] = true;
+                ClearSlot(slots[i]);
             }
 
-            // Fill free slots with the new entries.
+            // Fill free slots with new entries.
             foreach (var app in top)
             {
-                if (assigned.Contains(app.Pid)) continue;
-                int free = Array.FindIndex(slots, s => s.Pid < 0);
+                string key = AppKey(app);
+                if (assigned.Contains(key)) continue;
+                int free = Array.FindIndex(slots, s => !s.Active);
                 if (free < 0) break;
-                slots[free].Pid = app.Pid;
+                slots[free].Key = key;
                 slots[free].Name = app.Name;
-                slots[free].AppName = string.IsNullOrEmpty(app.AppName) ? app.Name : app.AppName;
+                slots[free].AppName = DisplayNameOf(app.Name, app.AppName);
                 slots[free].FilePath = app.FilePath;
                 slots[free].IsSystem = app.IsSystem;
                 slots[free].Icon = AppIconProvider.GetIcon(app.Name, app.FilePath, app.IsSystem);
                 reset[free] = true;
-                assigned.Add(app.Pid);
+                assigned.Add(key);
             }
 
             double[] sample = new double[5];
             for (int i = 0; i < 5; i++)
             {
                 double speed = 0;
-                if (slots[i].Pid >= 0)
+                if (slots[i].Active)
                 {
                     foreach (var app in top)
                     {
-                        if (app.Pid != slots[i].Pid) continue;
+                        if (!string.Equals(AppKey(app), slots[i].Key, StringComparison.OrdinalIgnoreCase))
+                            continue;
                         speed = download ? app.DownloadKbps : app.UploadKbps;
                         break;
                     }
@@ -237,11 +297,23 @@ namespace NetworkSwitcherWidget
             FillLegend(slots, names, values, icons);
         }
 
-        private static void FillLegend(Slot[] slots, TextBlock[] names, TextBlock[] values, Image[] icons)
+        private static void ClearSlot(Slot slot)
+        {
+            slot.Key = "";
+            slot.Name = "";
+            slot.AppName = "";
+            slot.FilePath = "";
+            slot.IsSystem = false;
+            slot.Icon = null;
+            slot.Speed = 0;
+        }
+
+        private static void FillLegend(
+            Slot[] slots, TextBlock[] names, TextBlock[] values, Image[] icons)
         {
             for (int i = 0; i < 5; i++)
             {
-                bool has = slots[i].Pid >= 0;
+                bool has = slots[i].Active;
                 names[i].Text = has ? slots[i].AppName : Loc.Get("SideNoApp");
                 names[i].ToolTip = has && !string.IsNullOrEmpty(slots[i].FilePath)
                     ? slots[i].FilePath
@@ -260,11 +332,22 @@ namespace NetworkSwitcherWidget
             }
         }
 
+        private static string DisplayNameOf(string processName, string appName)
+        {
+            if (!string.IsNullOrEmpty(processName) &&
+                processName.StartsWith("PID ", StringComparison.Ordinal))
+                return Loc.Get("UnknownApp");
+            return string.IsNullOrEmpty(appName) ? processName : appName;
+        }
+
         private static string FormatSpeed(double kbps)
         {
             if (kbps >= 1_000_000) return $"{kbps / 1_000_000:0.0} Gbps";
             if (kbps >= 1000) return $"{kbps / 1000:0.0} Mbps";
-            return $"{kbps:0} Kbps";
+            if (kbps >= 10) return $"{kbps:0} Kbps";
+            if (kbps >= 0.1) return $"{kbps:0.0} Kbps";
+            if (kbps > 0) return "<0.1 Kbps";
+            return "0 Kbps";
         }
 
         // ---------- activity history ----------
@@ -337,6 +420,41 @@ namespace NetworkSwitcherWidget
             TbHistEmpty.Text = Loc.Get("HistoryEmpty");
             TbHistStart.Text = FormatAxisTime(start);
             TbHistEnd.Text = FormatAxisTime(now);
+
+            AppHistoryTop top = _history?.GetTopApps(_range, now) ?? new AppHistoryTop();
+            FillHistoryApps(top, download: true);
+            FillHistoryApps(top, download: false);
+        }
+
+        private void FillHistoryApps(AppHistoryTop top, bool download)
+        {
+            IReadOnlyList<AppHistorySeries> items = download ? top.Download : top.Upload;
+            Slot[] slots = download ? _histDownSlots : _histUpSlots;
+            TextBlock[] names = download ? _histDownNames : _histUpNames;
+            TextBlock[] values = download ? _histDownValues : _histUpValues;
+            Image[] icons = download ? _histDownIcons : _histUpIcons;
+            HistoryMultiChart chart = download ? HistDownChart : HistUpChart;
+
+            var series = new List<double[]>();
+            for (int i = 0; i < 5; i++)
+            {
+                ClearSlot(slots[i]);
+                if (i >= items.Count) continue;
+                AppHistorySeries item = items[i];
+                slots[i].Key = string.IsNullOrEmpty(item.FilePath)
+                    ? "n:" + item.Name
+                    : item.FilePath.ToLowerInvariant();
+                slots[i].Name = item.Name;
+                slots[i].AppName = DisplayNameOf(item.Name, item.AppName);
+                slots[i].FilePath = item.FilePath;
+                slots[i].IsSystem = item.IsSystem;
+                slots[i].Icon = AppIconProvider.GetIcon(item.Name, item.FilePath, item.IsSystem);
+                slots[i].Speed = item.AverageKbps;
+                series.Add(item.Values);
+            }
+
+            chart.SetSeries(series, top.BucketCount);
+            FillLegend(slots, names, values, icons);
         }
 
         private string FormatAxisTime(DateTime utc)

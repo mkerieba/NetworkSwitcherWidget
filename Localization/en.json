@@ -103,12 +103,12 @@
   "SideNoApp": "—",
   "WhatsNewTitle": "What's New",
   "WhatsNewHeading": "What's new in version {0}",
-  "WhatsNewVersion": "1.5.0",
+  "WhatsNewVersion": "1.6.0",
   "WhatsNewIntro": "Here is what was added in this update:",
-  "WhatsNewItem1": "The ISP provider logo is now shown next to the ISP name instead of the word \"ISP\".",
-  "WhatsNewItem2": "Top 5 apps now show the real Windows application name (for example \"Google Chrome\") with its app/company logo.",
-  "WhatsNewItem3": "Windows components that came with setup or Windows updates show the Microsoft logo.",
-  "WhatsNewItem4": "The executable file that generates the traffic is shown in each app's tooltip.",
+  "WhatsNewItem1": "The History view now uses the same layout as the slide-out panel: total activity plus top 5 apps by download and by upload, for each time range.",
+  "WhatsNewItem2": "Per-application activity is recorded and saved with the history (last 30 minutes, last hour, last 24 hours and last week).",
+  "WhatsNewItem3": "Top 5 application lists in both the live view and the history combine all processes of the same application into one entry.",
+  "WhatsNewItem4": "The History view updates live while it is open.",
   "SideHistory": "History",
   "HistoryTitle": "ACTIVITY HISTORY",
   "HistoryRange30m": "Last 30 minutes",
@@ -118,5 +118,6 @@
   "HistoryPeak": "Peak: ↓ {0}  ↑ {1}",
   "HistoryDownload": "Download",
   "HistoryUpload": "Upload",
-  "HistoryEmpty": "No activity recorded yet"
+  "HistoryEmpty": "No activity recorded yet",
+  "UnknownApp": "Unknown application"
 }

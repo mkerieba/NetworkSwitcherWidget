@@ -103,12 +103,12 @@
   "SideNoApp": "—",
   "WhatsNewTitle": "Neuigkeiten",
   "WhatsNewHeading": "Neu in Version {0}",
-  "WhatsNewVersion": "1.5.0",
+  "WhatsNewVersion": "1.6.0",
   "WhatsNewIntro": "Das wurde in diesem Update hinzugefügt:",
-  "WhatsNewItem1": "Das Logo des Internetanbieters wird jetzt neben dem Providernamen statt des Wortes „ISP“ angezeigt.",
-  "WhatsNewItem2": "Die Top 5 Apps zeigen jetzt den tatsächlichen Windows-Anwendungsnamen (z. B. „Google Chrome“) mit ihrem App-/Firmenlogo.",
-  "WhatsNewItem3": "Windows-Komponenten aus der Installation oder Windows-Updates zeigen das Microsoft-Logo.",
-  "WhatsNewItem4": "Die ausführbare Datei, die den Datenverkehr erzeugt, steht im Tooltip jeder App.",
+  "WhatsNewItem1": "Die Verlaufsansicht nutzt jetzt dasselbe Layout wie das Seitenpanel: Gesamtaktivität plus Top 5 Apps nach Download und Upload für jeden Zeitraum.",
+  "WhatsNewItem2": "Die Aktivität pro App wird jetzt mit dem Verlauf gespeichert (letzte 30 Minuten, letzte Stunde, letzte 24 Stunden und letzte Woche).",
+  "WhatsNewItem3": "Die Top-5-Listen (Live und Verlauf) fassen alle Prozesse derselben App zu einem Eintrag zusammen.",
+  "WhatsNewItem4": "Die Verlaufsansicht aktualisiert sich live, solange sie geöffnet ist.",
   "SideHistory": "Verlauf",
   "HistoryTitle": "AKTIVITÄTSVERLAUF",
   "HistoryRange30m": "Letzte 30 Minuten",
@@ -118,5 +118,6 @@
   "HistoryPeak": "Spitze: ↓ {0}  ↑ {1}",
   "HistoryDownload": "Download",
   "HistoryUpload": "Upload",
-  "HistoryEmpty": "Noch keine Aktivität aufgezeichnet"
+  "HistoryEmpty": "Noch keine Aktivität aufgezeichnet",
+  "UnknownApp": "Unbekannte Anwendung"
 }

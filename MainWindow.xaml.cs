@@ -41,6 +41,7 @@ namespace NetworkSwitcherWidget
 
         private DateTime _lastPanelHoverUtc = DateTime.MinValue;
         private bool _qualityTestRunning;
+        private volatile IReadOnlyList<ProcessNetUsage> _latestApps = Array.Empty<ProcessNetUsage>();
 
         private UpdateInfo? _availableUpdate;
         private bool _updateCheckBusy;
@@ -429,7 +430,7 @@ namespace NetworkSwitcherWidget
                 TbIp.Text = snap.LocalIp;
             }
 
-            _history.AddSecond(DateTime.UtcNow, snap.DownloadKbps, snap.UploadKbps);
+            _history.AddSecond(DateTime.UtcNow, snap.DownloadKbps, snap.UploadKbps, _latestApps);
             _panel.PushTotal(snap.DownloadKbps, snap.UploadKbps);
 
             // current gateway line: find which configured gateway matches the in-use route
@@ -739,6 +740,7 @@ namespace NetworkSwitcherWidget
 
         private void OnProcessNetUpdated(IReadOnlyList<ProcessNetUsage> list)
         {
+            _latestApps = list;
             Dispatcher.BeginInvoke(new Action(() => _panel.PushApps(list)));
         }
 
