@@ -4,6 +4,20 @@ All notable changes to Network Switcher Widget are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.9.0] - 2027-01-01
+
+### Added
+
+- **TV and Mini PC device types**: added to the device type dropdown in the
+  Edit dialog and to automatic detection (names, casting ports such as Roku/
+  webOS/Chromecast/AirPlay, TV and mini-PC vendors, and common mini-PC names).
+
+### Changed
+
+- **Network devices panel**: the **Connection** column has been removed; each
+  row now shows the device name with MAC and type beneath it, the IP address,
+  and the Edit and SNMP buttons (the panel is narrower to match).
+
 ## [1.8.0] - 2026-12-31
 
 ### Added

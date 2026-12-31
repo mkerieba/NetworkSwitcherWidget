@@ -39,7 +39,6 @@ namespace NetworkSwitcherWidget
             TbDevTitle.Text = Loc.Get("DevPanelTitle");
             TbColDevice.Text = Loc.Get("DevColDevice");
             TbColIp.Text = Loc.Get("DevColIp");
-            TbColConn.Text = Loc.Get("DevColConn");
             TbReturnedLegend.Text = Loc.Get("DevReturnedLegend");
             TbDevEmpty.Text = Loc.Get("DevEmpty");
             UpdateStatusText();
@@ -99,7 +98,6 @@ namespace NetworkSwitcherWidget
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(106) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -162,18 +160,6 @@ namespace NetworkSwitcherWidget
             Grid.SetColumn(ipText, 2);
             grid.Children.Add(ipText);
 
-            var connText = new TextBlock
-            {
-                Text = MediumLabel(d.Medium),
-                FontFamily = new FontFamily("Segoe UI"),
-                FontSize = 10,
-                Foreground = (Brush)FindResource("TextMuted"),
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            Grid.SetColumn(connText, 3);
-            grid.Children.Add(connText);
-
             var editButton = new Button
             {
                 Content = Loc.Get("DevEdit"),
@@ -185,7 +171,7 @@ namespace NetworkSwitcherWidget
                 ToolTip = Loc.Get("DevEditTip")
             };
             editButton.Click += (_, _) => EditRequested?.Invoke(d);
-            Grid.SetColumn(editButton, 4);
+            Grid.SetColumn(editButton, 3);
             grid.Children.Add(editButton);
 
             var snmpButton = new Button
@@ -199,7 +185,7 @@ namespace NetworkSwitcherWidget
                 ToolTip = Loc.Get(d.HasSnmpData ? "DevSnmpTip" : "DevSnmpNoData")
             };
             snmpButton.Click += (_, _) => SnmpRequested?.Invoke(d);
-            Grid.SetColumn(snmpButton, 5);
+            Grid.SetColumn(snmpButton, 4);
             grid.Children.Add(snmpButton);
 
             row.Child = grid;
@@ -220,21 +206,15 @@ namespace NetworkSwitcherWidget
         {
             DeviceKind.Desktop => Loc.Get("DevTypeDesktop"),
             DeviceKind.Laptop => Loc.Get("DevTypeLaptop"),
+            DeviceKind.MiniPc => Loc.Get("DevTypeMiniPc"),
             DeviceKind.Tablet => Loc.Get("DevTypeTablet"),
             DeviceKind.Mobile => Loc.Get("DevTypeMobile"),
+            DeviceKind.Tv => Loc.Get("DevTypeTv"),
             DeviceKind.Router => Loc.Get("DevTypeRouter"),
             DeviceKind.Switch => Loc.Get("DevTypeSwitch"),
             DeviceKind.WirelessAp => Loc.Get("DevTypeWirelessAp"),
             DeviceKind.NetworkPrinter => Loc.Get("DevTypePrinter"),
             _ => Loc.Get("DevTypeOther")
-        };
-
-        private static string MediumLabel(string medium) => medium switch
-        {
-            "wifi" => Loc.Get("DevConnWifi"),
-            "ethernet" => Loc.Get("DevConnEthernet"),
-            "both" => Loc.Get("DevConnBoth"),
-            _ => Loc.Get("DevConnLan")
         };
 
         // ---------- sliding animation ----------

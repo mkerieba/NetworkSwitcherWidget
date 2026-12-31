@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:NetworkSwitcherWidget"
         Title="Network Devices"
-        Width="640" Height="612"
+        Width="552" Height="612"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -87,15 +87,12 @@
                         <ColumnDefinition Width="16"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="106"/>
-                        <ColumnDefinition Width="88"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="TbColDevice" Grid.Column="1" FontFamily="Segoe UI" FontSize="9.5"
                                FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
                     <TextBlock x:Name="TbColIp" Grid.Column="2" FontFamily="Segoe UI" FontSize="9.5"
-                               FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
-                    <TextBlock x:Name="TbColConn" Grid.Column="3" FontFamily="Segoe UI" FontSize="9.5"
                                FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
                 </Grid>
 

@@ -16,8 +16,10 @@ namespace NetworkSwitcherWidget
         {
             DeviceKind.Desktop,
             DeviceKind.Laptop,
+            DeviceKind.MiniPc,
             DeviceKind.Tablet,
             DeviceKind.Mobile,
+            DeviceKind.Tv,
             DeviceKind.Router,
             DeviceKind.Switch,
             DeviceKind.WirelessAp,
@@ -97,8 +99,10 @@ namespace NetworkSwitcherWidget
         {
             DeviceKind.Desktop => Loc.Get("DevTypeDesktop"),
             DeviceKind.Laptop => Loc.Get("DevTypeLaptop"),
+            DeviceKind.MiniPc => Loc.Get("DevTypeMiniPc"),
             DeviceKind.Tablet => Loc.Get("DevTypeTablet"),
             DeviceKind.Mobile => Loc.Get("DevTypeMobile"),
+            DeviceKind.Tv => Loc.Get("DevTypeTv"),
             DeviceKind.Router => Loc.Get("DevTypeRouter"),
             DeviceKind.Switch => Loc.Get("DevTypeSwitch"),
             DeviceKind.WirelessAp => Loc.Get("DevTypeWirelessAp"),

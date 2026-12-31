@@ -6,7 +6,7 @@ A floating, always-on-top Windows widget that shows live network information and
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-5AA0FF)
 ![.NET](https://img.shields.io/badge/.NET-8.0-512BD4)
-![Version](https://img.shields.io/badge/version-1.8.0-4ADE80)
+![Version](https://img.shields.io/badge/version-1.9.0-4ADE80)
 ![License](https://img.shields.io/badge/license-free-4ADE80)
 
 ## Features
@@ -16,7 +16,7 @@ A floating, always-on-top Windows widget that shows live network information and
 - **Connection quality test** (grade + bottleneck diagnosis: download, upload, bufferbloat/congestion or latency).
 - **Unified slide-out activity panel**: total network activity graph and the **top 5 applications by download and by upload** over a rolling **10-second window** (with the real Windows application name and app/company **logo**; the executable file is in the tooltip), live curves and a range dropdown (**Live / Last 30 minutes / Last hour / Last 24 hours / Last week**) to view the same interface as saved history. Hover near the handle on the widget's edge to open it.
 - **Activity history**: total and per-application activity is saved across restarts and updates live.
-- **Network devices panel**: hover the handle on the opposite edge of the widget for an automatic scan of the devices on the local network — **name** with the **MAC address and type** beneath it (Desktop, Laptop, Tablet, Mobile, Router, Switch, Wireless AP, Network printer), **IP address and connection medium**. A **green light** means the device is currently online (off while absent). Each device has an **Edit** button (rename, type, SNMP version/community/port) and an **SNMP** button (enabled when readings exist) that opens the latest SNMP data and reading history.
+- **Network devices panel**: hover the handle on the opposite edge of the widget for an automatic scan of the devices on the local network — **name** with the **MAC address and type** beneath it (Desktop, Laptop, Mini PC, Tablet, Mobile, TV, Router, Switch, Wireless AP, Network printer), **IP address**. A **green light** means the device is currently online (off while absent). Each device has an **Edit** button (rename, type, SNMP version/community/port) and an **SNMP** button (enabled when readings exist) that opens the latest SNMP data and reading history.
 - **Gateway line names**: if a gateway line's IP matches a discovered device, the widget shows that device's name instead of the configured line name.
 - One-click gateway switching (Automatic/DHCP or configured static gateways).
 - Change the PC's static IPv4 address from the widget.
@@ -101,7 +101,7 @@ complete checklist and the `release.ps1` helper.
 - **اختبار جودة الاتصال**: يعرض مستوى الجودة (ممتاز/جيد/متوسط/ضعيف) ويحدد منطقة الاختناق (سرعة التنزيل، سرعة الرفع، ازدحام الشبكة، أو زمن الاستجابة).
 - **اللوحة الجانبية الموحّدة للنشاط**: منحنيات نشاط الشبكة الكلي و**أعلى 5 تطبيقات استهلاكاً لسرعة التنزيل وأعلى 5 لسرعة الرفع** بمتوسط على مدى **10 ثوانٍ** (مع اسم التطبيق الفعلي ولوجو التطبيق/الشركة، والملف التنفيذي في التلميح)، مع قائمة منسدلة للفترة (**قراءة حية / آخر 30 دقيقة / آخر ساعة / آخر 24 ساعة / آخر أسبوع**) لعرض نفس الواجهة للسجل المحفوظ. تُفتح بمجرد اقتراب مؤشر الماوس من المقبض على حافة الأداة.
 - **سجل النشاط**: يُحفظ نشاط الشبكة الكلي ونشاط كل تطبيق ويُستعاد بعد إعادة التشغيل ويتحدّث مباشرةً.
-- **نافذة أجهزة الشبكة**: قرّب الماوس من المقبض على الحافة المقابلة للأداة لفحص أجهزة الشبكة المحلية تلقائياً — **الاسم** وأسفله **عنوان MAC والنوع** (جهاز مكتبي، لابتوب، جهاز لوحي، موبايل، راوتر، سويتش، وحدة لاسلكية، طابعة شبكية)، **عنوان IP ووسيلة الاتصال**. **الضوء الأخضر** يعني أن الجهاز متصل حالياً بالشبكة (وينطفئ أثناء غيابه). بجانب كل جهاز زر **تعديل** (الاسم، النوع، إعدادات SNMP) وزر **SNMP** (يُفعّل عند وجود قراءات) يفتح أحدث بيانات SNMP وسجل القراءات.
+- **نافذة أجهزة الشبكة**: قرّب الماوس من المقبض على الحافة المقابلة للأداة لفحص أجهزة الشبكة المحلية تلقائياً — **الاسم** وأسفله **عنوان MAC والنوع** (جهاز مكتبي، لابتوب، Mini PC، جهاز لوحي، موبايل، تلفزيون، راوتر، سويتش، وحدة لاسلكية، طابعة شبكية)، **عنوان IP**. **الضوء الأخضر** يعني أن الجهاز متصل حالياً بالشبكة (وينطفئ أثناء غيابه). بجانب كل جهاز زر **تعديل** (الاسم، النوع، إعدادات SNMP) وزر **SNMP** (يُفعّل عند وجود قراءات) يفتح أحدث بيانات SNMP وسجل القراءات.
 - **أسماء خطوط البوابة**: إذا طابق IP خط البوابة عنوان IP لجهاز مكتشف، تعرض الأداة اسم الجهاز بدلاً من اسم الخط المُعدّ.
 - تبديل البوابة بنقرة واحدة: تلقائي (DHCP) أو أي بوابة ثابتة تُضيفها.
 - تغيير عنوان IPv4 الثابت للجهاز من داخل الأداة.

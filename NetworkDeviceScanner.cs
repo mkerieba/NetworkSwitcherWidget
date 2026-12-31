@@ -24,7 +24,9 @@ namespace NetworkSwitcherWidget
         WirelessAp = 5,
         Laptop = 6,
         Tablet = 7,
-        NetworkPrinter = 8
+        NetworkPrinter = 8,
+        Tv = 9,
+        MiniPc = 10
     }
 
     public sealed class NetworkDeviceInfo
@@ -1298,6 +1300,31 @@ namespace NetworkSwitcherWidget
             "extender", "wireless", "wlan"
         };
 
+        private static readonly string[] TvNameKeywords =
+        {
+            "smarttv", "smart-tv", "smart_tv", "androidtv", "android-tv", "googletv",
+            "appletv", "apple-tv", "firetv", "fire-tv", "samsungtv", "samsung-tv",
+            "webostv", "webos", "bravia", "chromecast", "roku", "vizio", "hisense",
+            "skyworth", "changhong", "konka"
+        };
+
+        private static readonly string[] TvVendorKeywords =
+        {
+            "vizio", "roku", "hisense", "skyworth", "changhong", "konka", "vestel", "tcl"
+        };
+
+        private static readonly string[] MiniPcNameKeywords =
+        {
+            "minipc", "mini-pc", "mini_pc", "mini pc", "macmini", "mac-mini", "mac mini",
+            "beelink", "minisforum", "geekom", "acemagic", "chatreey", "topton",
+            "optiplex micro", "thinkcentre", "elite mini", "brix", "nuc"
+        };
+
+        private static readonly string[] MiniPcVendorKeywords =
+        {
+            "beelink", "minisforum", "geekom", "acemagic", "chatreey", "topton", "zotac"
+        };
+
         private static readonly string[] RouterNameKeywords =
         {
             "archer", "deco", "orbi", "nighthawk", "router", "gateway", "fritz",
@@ -1341,6 +1368,8 @@ namespace NetworkSwitcherWidget
             if (RouterNameKeywords.Any(name.Contains)) return DeviceKind.Router;
             if (ApNameKeywords.Any(name.Contains) || ContainsToken(name, "ap") || ContainsToken(name, "wap"))
                 return DeviceKind.WirelessAp;
+            if (TvNameKeywords.Any(name.Contains) || ContainsToken(name, "tv")) return DeviceKind.Tv;
+            if (MiniPcNameKeywords.Any(name.Contains)) return DeviceKind.MiniPc;
             if (TabletNameKeywords.Any(name.Contains)) return DeviceKind.Tablet;
             if (MobileNameKeywords.Any(name.Contains)) return DeviceKind.Mobile;
             if (LaptopNameKeywords.Any(name.Contains)) return DeviceKind.Laptop;
@@ -1367,6 +1396,14 @@ namespace NetworkSwitcherWidget
                     vendor.Contains("ruijie") || vendor.Contains("juniper"))
                     return DeviceKind.Switch;
             }
+
+            // Smart TVs: casting/remote ports (Roku ECP, LG webOS, Chromecast/Google TV, AirPlay).
+            if (c.OpenPorts.Contains(8060) || c.OpenPorts.Contains(55000) ||
+                c.OpenPorts.Contains(8009) || c.OpenPorts.Contains(7000))
+                return DeviceKind.Tv;
+
+            if (TvVendorKeywords.Any(vendor.Contains)) return DeviceKind.Tv;
+            if (MiniPcVendorKeywords.Any(vendor.Contains)) return DeviceKind.MiniPc;
 
             if (c.OpenPorts.Contains(445) || c.OpenPorts.Contains(139))
                 return DeviceKind.Desktop; // Windows file sharing
