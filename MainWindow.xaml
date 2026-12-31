@@ -273,5 +273,15 @@
                        FontFamily="Segoe UI" FontSize="16" FontWeight="Bold"
                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
+
+        <!-- Network devices drawer handle on the opposite edge -->
+        <Border x:Name="DeviceHandle" Width="18" Height="72" HorizontalAlignment="Right" VerticalAlignment="Center"
+                Background="{StaticResource AccentDim}" CornerRadius="9,0,0,9" Cursor="Hand"
+                ToolTip="Network devices" MouseEnter="DeviceHandle_MouseEnter"
+                MouseLeftButtonUp="DeviceHandle_Click">
+            <TextBlock x:Name="TbDeviceGlyph" Text="≡" Foreground="{StaticResource Accent}"
+                       FontFamily="Segoe UI" FontSize="17" FontWeight="Bold"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
     </Grid>
 </Window>

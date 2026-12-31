@@ -1,0 +1,1326 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace NetworkSwitcherWidget
+{
+    public enum DeviceKind
+    {
+        Other,
+        Computer,
+        Mobile,
+        Router,
+        Switch,
+        WirelessAp
+    }
+
+    public sealed class NetworkDeviceInfo
+    {
+        public string Mac { get; init; } = "";
+        public string Name { get; init; } = "";
+        public string Ip { get; init; } = "";
+        public DeviceKind Kind { get; init; }
+        /// <summary>wifi, ethernet, both or lan</summary>
+        public string Medium { get; init; } = "lan";
+        public bool IsReturning { get; init; }
+        public bool IsSelf { get; init; }
+        public bool IsGateway { get; init; }
+        public string Vendor { get; init; } = "";
+    }
+
+    /// <summary>
+    /// Automatically discovers devices on the local subnet and keeps a
+    /// persistent registry keyed by MAC address:
+    ///   - ARP/ping sweep for every address in the active interface's subnet
+    ///   - names from NetBIOS (NBSTAT), mDNS reverse queries and reverse DNS
+    ///   - vendor from the MAC OUI (cached, looked up online when needed)
+    ///   - device type from hostname, open ports, vendor and ping TTL
+    ///   - devices are remembered across scans/restarts; a device that was
+    ///     offline and comes back is flagged IsReturning (green light), even if
+    ///     its name or IP changed.
+    /// </summary>
+    public sealed class NetworkDeviceScanner : IDisposable
+    {
+        private const int ScanIntervalSeconds = 10;
+
+        private readonly CancellationTokenSource _cts = new();
+        private readonly SemaphoreSlim _scanSignal = new(0, int.MaxValue);
+        private readonly object _lock = new();
+        private readonly Dictionary<string, DeviceRecord> _registry = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _vendorCache = new(StringComparer.OrdinalIgnoreCase);
+        private bool _started;
+        private volatile bool _disposed;
+        private DateTime _vendorBlockedUntilUtc = DateTime.MinValue;
+
+        public event Action<IReadOnlyList<NetworkDeviceInfo>>? Updated;
+        public event Action? ScanStarted;
+
+        private static readonly HttpClient VendorHttp = new() { Timeout = TimeSpan.FromSeconds(2) };
+
+        private static readonly string Dir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "NetworkSwitcherWidget");
+        private static readonly string RegistryPath = Path.Combine(Dir, "devices.json");
+
+        private sealed class DeviceRecord
+        {
+            public string Mac { get; set; } = "";
+            public string Name { get; set; } = "";
+            public string Vendor { get; set; } = "";
+            public string Ip { get; set; } = "";
+            public int Kind { get; set; }
+            public string Medium { get; set; } = "lan";
+            public bool WasOffline { get; set; }
+            public bool Returned { get; set; }
+            public long LastSeenUnix { get; set; }
+            public int MissCount { get; set; }
+        }
+
+        private sealed class RegistryFile
+        {
+            public int Version { get; set; } = 1;
+            public List<DeviceRecord> Devices { get; set; } = new();
+        }
+
+        private sealed class Candidate
+        {
+            public string Mac = "";
+            public string Ip = "";
+            public string Name = "";
+            public string Vendor = "";
+            public DeviceKind Kind = DeviceKind.Other;
+            public string Medium = "lan";
+            public bool IsSelf;
+            public bool IsGateway;
+            public bool SelfIsWifi;
+            public int Ttl;
+            public readonly HashSet<int> OpenPorts = new();
+        }
+
+        public NetworkDeviceScanner()
+        {
+            LoadRegistry();
+        }
+
+        public void Start()
+        {
+            if (_started || _disposed) return;
+            _started = true;
+            _ = Task.Run(RunLoop);
+        }
+
+        /// <summary>Requests an immediate scan (in addition to the periodic 10 s scan).</summary>
+        public void RequestScan()
+        {
+            if (_disposed) return;
+            try { _scanSignal.Release(); } catch { }
+        }
+
+        private async Task RunLoop()
+        {
+            try
+            {
+                while (!_cts.IsCancellationRequested)
+                {
+                    try { await ScanOnceAsync().ConfigureAwait(false); }
+                    catch (OperationCanceledException) { break; }
+                    catch { }
+
+                    try
+                    {
+                        await _scanSignal.WaitAsync(TimeSpan.FromSeconds(ScanIntervalSeconds), _cts.Token)
+                            .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) { break; }
+
+                    while (_scanSignal.CurrentCount > 0)
+                    {
+                        try { _scanSignal.Wait(0); } catch { }
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+        }
+
+        private async Task ScanOnceAsync()
+        {
+            if (_disposed) return;
+            try { ScanStarted?.Invoke(); } catch { }
+            try
+            {
+                var ni = NetworkMonitor.FindInternetInterface() ?? NetworkMonitor.FindActiveInterface();
+                if (ni is null) { HandleNoNetwork(); return; }
+
+                IPAddress? localIp = null;
+                IPAddress? localMask = null;
+                try
+                {
+                    var props = ni.GetIPProperties();
+                    var v4 = props.UnicastAddresses.FirstOrDefault(u =>
+                        u.Address.AddressFamily == AddressFamily.InterNetwork &&
+                        !IPAddress.IsLoopback(u.Address));
+                    if (v4 is null) { HandleNoNetwork(); return; }
+                    localIp = v4.Address;
+                    localMask = v4.IPv4Mask;
+
+                    string gatewayIp = props.GatewayAddresses
+                        .Where(g => g.Address.AddressFamily == AddressFamily.InterNetwork &&
+                                    !g.Address.Equals(IPAddress.Any))
+                        .Select(g => g.Address.ToString())
+                        .FirstOrDefault() ?? "";
+                    if (string.IsNullOrEmpty(gatewayIp))
+                    {
+                        int idx = GetInterfaceIndex(ni);
+                        gatewayIp = RouteReader.GetDefaultGatewayInUse(idx);
+                        if (string.IsNullOrEmpty(gatewayIp)) gatewayIp = RouteReader.GetDefaultGatewayInUse();
+                    }
+
+                    int prefix = MaskToPrefix(localMask);
+                    if (prefix <= 0) prefix = 24;
+                    bool selfWifi = ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211;
+                    string selfMac = FormatMac(ni.GetPhysicalAddress());
+
+                    var hosts = BuildHostList(localIp, prefix, 512);
+                    var ttlMap = new Dictionary<string, int>();
+
+                    // Ping sweep: populates the ARP cache even for devices that block ICMP.
+                    await Parallel.ForEachAsync(hosts, new ParallelOptions
+                    {
+                        MaxDegreeOfParallelism = 96,
+                        CancellationToken = _cts.Token
+                    }, async (ip, token) =>
+                    {
+                        try
+                        {
+                            using var ping = new Ping();
+                            var reply = await ping.SendPingAsync(ip, 350).WaitAsync(token).ConfigureAwait(false);
+                            if (reply.Status == IPStatus.Success)
+                            {
+                                int ttl = reply.Options?.Ttl ?? 0;
+                                lock (ttlMap) ttlMap[ip] = ttl;
+                            }
+                        }
+                        catch (OperationCanceledException) { }
+                        catch { }
+                    }).ConfigureAwait(false);
+
+                    if (!string.IsNullOrEmpty(gatewayIp)) TrySendArp(gatewayIp);
+                    await Task.Delay(150, _cts.Token).ConfigureAwait(false);
+
+                    uint localU = ToUInt(localIp);
+                    uint maskU = prefix >= 32 ? 0xFFFFFFFFu : 0xFFFFFFFFu << (32 - prefix);
+                    var arp = ReadArpTable();
+                    var byKey = new Dictionary<string, Candidate>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var pair in arp)
+                    {
+                        string ip = pair.Key;
+                        string mac = pair.Value;
+                        if (string.IsNullOrEmpty(mac) || string.IsNullOrEmpty(ip)) continue;
+                        if (!IPAddress.TryParse(ip, out var ipAddr)) continue;
+                        if ((ToUInt(ipAddr) & maskU) != (localU & maskU)) continue;
+                        if (!IsValidUnicastMac(mac)) continue;
+                        if (string.Equals(ip, localIp.ToString(), StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!byKey.ContainsKey(mac))
+                        {
+                            byKey[mac] = new Candidate { Mac = mac, Ip = ip };
+                        }
+                    }
+
+                    string selfKey = string.IsNullOrEmpty(selfMac) ? "ip:" + localIp : selfMac;
+                    byKey[selfKey] = new Candidate
+                    {
+                        Mac = selfKey,
+                        Ip = localIp.ToString(),
+                        Name = Environment.MachineName,
+                        IsSelf = true,
+                        SelfIsWifi = selfWifi
+                    };
+
+                    var candidates = byKey.Values.ToList();
+                    foreach (var c in candidates)
+                    {
+                        c.IsGateway = !string.IsNullOrEmpty(gatewayIp) &&
+                                      string.Equals(c.Ip, gatewayIp, StringComparison.OrdinalIgnoreCase);
+                        if (c.IsSelf) c.Name = Environment.MachineName;
+                        if (ttlMap.TryGetValue(c.Ip, out int ttl)) c.Ttl = ttl;
+                    }
+
+                    // Resolve host names (NetBIOS, LLMNR, mDNS, private DNS PTR) concurrently.
+                    var remote = candidates.Where(c => !c.IsSelf).ToList();
+                    var nameIps = remote.Select(c => c.Ip).ToList();
+                    var dnsServers = ni.GetIPProperties().DnsAddresses
+                        .Where(a => a.AddressFamily == AddressFamily.InterNetwork && IsPrivateAddress(a))
+                        .ToList();
+                    var mdnsTask = ResolveMdnsAsync(nameIps, _cts.Token);
+                    var llnmrTask = ResolveLlnmrAsync(nameIps, _cts.Token);
+                    var netbiosNames = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    await Task.WhenAll(
+                        mdnsTask,
+                        llnmrTask,
+                        Parallel.ForEachAsync(remote, new ParallelOptions
+                        {
+                            MaxDegreeOfParallelism = 24,
+                            CancellationToken = _cts.Token
+                        }, async (c, token) =>
+                        {
+                            try
+                            {
+                                string nb = await QueryNetBiosNameAsync(c.Ip, token).ConfigureAwait(false);
+                                if (!string.IsNullOrEmpty(nb)) netbiosNames[c.Ip] = nb;
+                            }
+                            catch { }
+                        })).ConfigureAwait(false);
+                    var mdnsNames = mdnsTask.Result;
+                    var llnmrNames = llnmrTask.Result;
+
+                    var dnsNames = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    if (dnsServers.Count > 0)
+                    {
+                        await Parallel.ForEachAsync(remote, new ParallelOptions
+                        {
+                            MaxDegreeOfParallelism = 8,
+                            CancellationToken = _cts.Token
+                        }, async (c, token) =>
+                        {
+                            if (netbiosNames.ContainsKey(c.Ip) || llnmrNames.ContainsKey(c.Ip) || mdnsNames.ContainsKey(c.Ip))
+                                return;
+                            try
+                            {
+                                string dns = await DnsPtrQueryAsync(c.Ip, dnsServers, token).ConfigureAwait(false);
+                                if (!string.IsNullOrEmpty(dns)) dnsNames[c.Ip] = dns;
+                            }
+                            catch { }
+                        }).ConfigureAwait(false);
+                    }
+
+                    foreach (var c in remote)
+                    {
+                        string name = "";
+                        if (netbiosNames.TryGetValue(c.Ip, out string? nb)) name = nb;
+                        if (string.IsNullOrEmpty(name) && llnmrNames.TryGetValue(c.Ip, out string? ll))
+                            name = ll;
+                        if (string.IsNullOrEmpty(name) && mdnsNames.TryGetValue(c.Ip, out string? md))
+                            name = md;
+                        if (string.IsNullOrEmpty(name) && dnsNames.TryGetValue(c.Ip, out string? dn))
+                            name = dn;
+                        c.Name = CleanHostName(name);
+                    }
+                    foreach (var c in candidates)
+                    {
+                        if (c.IsSelf) c.Name = Environment.MachineName;
+                    }
+
+                    await Task.WhenAll(
+                        ResolveVendorsAsync(candidates),
+                        ProbePortsAsync(remote, _cts.Token)).ConfigureAwait(false);
+                    foreach (var c in candidates)
+                    {
+                        c.Kind = Classify(c);
+                        c.Medium = MediumFor(c);
+                    }
+
+                    ApplyScanResults(candidates);
+                }
+                catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Keep the last known list; try again on the next tick.
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+        }
+
+        // ---------- registry / returning logic ----------
+
+        private void ApplyScanResults(List<Candidate> candidates)
+        {
+            long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var output = new List<NetworkDeviceInfo>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            lock (_lock)
+            {
+                foreach (var c in candidates)
+                {
+                    if (string.IsNullOrEmpty(c.Mac)) continue;
+                    seen.Add(c.Mac);
+                    if (!_registry.TryGetValue(c.Mac, out var rec))
+                    {
+                        rec = new DeviceRecord { Mac = c.Mac };
+                        _registry[c.Mac] = rec;
+                    }
+                    if (rec.WasOffline)
+                    {
+                        rec.Returned = true;
+                        rec.WasOffline = false;
+                    }
+                    rec.MissCount = 0;
+                    if (!string.IsNullOrEmpty(c.Name)) rec.Name = c.Name;
+                    if (!string.IsNullOrEmpty(c.Vendor)) rec.Vendor = c.Vendor;
+                    rec.Ip = c.Ip;
+                    rec.Kind = (int)c.Kind;
+                    rec.Medium = c.Medium;
+                    rec.LastSeenUnix = nowUnix;
+
+                    output.Add(new NetworkDeviceInfo
+                    {
+                        Mac = c.Mac,
+                        Name = rec.Name,
+                        Ip = c.Ip,
+                        Kind = c.Kind,
+                        Medium = c.Medium,
+                        IsReturning = !c.IsSelf && rec.Returned,
+                        IsSelf = c.IsSelf,
+                        IsGateway = c.IsGateway,
+                        Vendor = rec.Vendor
+                    });
+                }
+
+                foreach (var rec in _registry.Values)
+                {
+                    if (seen.Contains(rec.Mac)) continue;
+                    rec.MissCount++;
+                    if (rec.MissCount >= 2 && !rec.WasOffline)
+                    {
+                        // Offline for at least two consecutive scans.
+                        rec.WasOffline = true;
+                        rec.Returned = false;
+                    }
+                }
+            }
+
+            SaveRegistry();
+            var ordered = output
+                .OrderByDescending(d => d.IsReturning)
+                .ThenBy(d => IpSortKey(d.Ip))
+                .ToList();
+            try { Updated?.Invoke(ordered); } catch { }
+        }
+
+        private void HandleNoNetwork()
+        {
+            lock (_lock)
+            {
+                foreach (var rec in _registry.Values)
+                {
+                    rec.MissCount++;
+                    if (rec.MissCount >= 2 && !rec.WasOffline)
+                    {
+                        rec.WasOffline = true;
+                        rec.Returned = false;
+                    }
+                }
+            }
+            SaveRegistry();
+            try { Updated?.Invoke(Array.Empty<NetworkDeviceInfo>()); } catch { }
+        }
+
+        private static long IpSortKey(string ip)
+        {
+            return IPAddress.TryParse(ip, out var addr) ? ToUInt(addr) : uint.MaxValue;
+        }
+
+        private void LoadRegistry()
+        {
+            try
+            {
+                if (!File.Exists(RegistryPath)) return;
+                var file = JsonSerializer.Deserialize<RegistryFile>(File.ReadAllText(RegistryPath));
+                if (file?.Devices is null) return;
+                foreach (var rec in file.Devices)
+                {
+                    if (string.IsNullOrEmpty(rec.Mac)) continue;
+                    rec.MissCount = 0;
+                    _registry[rec.Mac] = rec;
+                    if (!string.IsNullOrEmpty(rec.Vendor)) _vendorCache[rec.Mac] = rec.Vendor;
+                }
+            }
+            catch { }
+        }
+
+        private void SaveRegistry()
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                RegistryFile file;
+                lock (_lock)
+                {
+                    file = new RegistryFile
+                    {
+                        Devices = _registry.Values
+                            .OrderBy(r => r.Mac, StringComparer.OrdinalIgnoreCase)
+                            .ToList()
+                    };
+                }
+                string json = JsonSerializer.Serialize(file);
+                string tmp = RegistryPath + ".tmp";
+                File.WriteAllText(tmp, json);
+                File.Move(tmp, RegistryPath, true);
+            }
+            catch { }
+        }
+
+        // ---------- network helpers ----------
+
+        private static uint ToUInt(IPAddress ip)
+        {
+            byte[] b = ip.GetAddressBytes();
+            return ((uint)b[0] << 24) | ((uint)b[1] << 16) | ((uint)b[2] << 8) | b[3];
+        }
+
+        private static IPAddress FromUInt(uint value) => new(new byte[]
+        {
+            (byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value
+        });
+
+        private static int MaskToPrefix(IPAddress? mask)
+        {
+            if (mask is null) return 24;
+            int bits = 0;
+            foreach (byte b in mask.GetAddressBytes())
+            {
+                byte v = b;
+                while (v != 0)
+                {
+                    bits += v & 1;
+                    v >>= 1;
+                }
+            }
+            return bits;
+        }
+
+        private static List<string> BuildHostList(IPAddress localIp, int prefix, int maxHosts)
+        {
+            uint ip = ToUInt(localIp);
+            if (prefix < 8) prefix = 8;
+            if (prefix > 30) prefix = 30;
+            uint mask = 0xFFFFFFFFu << (32 - prefix);
+            uint network = ip & mask;
+            uint broadcast = network | ~mask;
+
+            if ((broadcast - network - 1) > maxHosts)
+            {
+                mask = 0xFFFFFF00u; // fall back to the local /24
+                network = ip & mask;
+                broadcast = network | 0xFFu;
+            }
+
+            var list = new List<string>();
+            for (uint h = network + 1; h < broadcast; h++)
+            {
+                if (h == ip) continue;
+                list.Add(FromUInt(h).ToString());
+            }
+            return list;
+        }
+
+        private static int GetInterfaceIndex(NetworkInterface ni)
+        {
+            try { return ni.GetIPProperties().GetIPv4Properties()?.Index ?? -1; }
+            catch { return -1; }
+        }
+
+        private static string FormatMac(PhysicalAddress? address)
+        {
+            byte[]? bytes = address?.GetAddressBytes();
+            if (bytes is null || bytes.Length < 6) return "";
+            bool allZero = bytes.Take(6).All(b => b == 0);
+            if (allZero) return "";
+            return string.Join(":", bytes.Take(6).Select(b => b.ToString("X2")));
+        }
+
+        private static bool IsValidUnicastMac(string mac)
+        {
+            if (mac.Length != 17) return false;
+            string[] parts = mac.Split(':');
+            if (parts.Length != 6) return false;
+            if (!byte.TryParse(parts[0], System.Globalization.NumberStyles.HexNumber, null, out byte first))
+                return false;
+            if ((first & 0x01) != 0) return false; // multicast
+            bool allZero = true;
+            foreach (string p in parts)
+            {
+                if (!byte.TryParse(p, System.Globalization.NumberStyles.HexNumber, null, out byte b))
+                    return false;
+                if (b != 0) allZero = false;
+            }
+            return !allZero;
+        }
+
+        private static bool IsRealMac(string mac) => mac.Length == 17 && mac.Count(c => c == ':') == 5;
+
+        private static bool IsLocallyAdministeredMac(string mac)
+        {
+            if (!IsRealMac(mac)) return false;
+            if (!byte.TryParse(mac[..2], System.Globalization.NumberStyles.HexNumber, null, out byte first))
+                return false;
+            return (first & 0x02) != 0;
+        }
+
+        // ---------- ARP ----------
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_IPNETROW
+        {
+            public uint dwIndex;
+            public uint dwPhysAddrLen;
+            public byte b0, b1, b2, b3, b4, b5, b6, b7;
+            public uint dwAddr;
+            public uint dwType;
+        }
+
+        [DllImport("iphlpapi.dll")]
+        private static extern uint GetIpNetTable(IntPtr pIpNetTable, ref int pdwSize, bool bOrder);
+
+        [DllImport("iphlpapi.dll")]
+        private static extern uint SendARP(uint destIp, uint srcIp, byte[] macAddr, ref uint phyAddrLen);
+
+        private static Dictionary<string, string> ReadArpTable()
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            int size = 0;
+            GetIpNetTable(IntPtr.Zero, ref size, false);
+            if (size <= 0) return result;
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (GetIpNetTable(buffer, ref size, false) != 0) return result;
+                int count = Marshal.ReadInt32(buffer);
+                int rowSize = Marshal.SizeOf<MIB_IPNETROW>();
+                IntPtr ptr = IntPtr.Add(buffer, sizeof(uint));
+                for (int i = 0; i < count; i++)
+                {
+                    var row = Marshal.PtrToStructure<MIB_IPNETROW>(ptr);
+                    ptr = IntPtr.Add(ptr, rowSize);
+                    if (row.dwPhysAddrLen < 6) continue;
+                    if (row.dwType != 3 && row.dwType != 4) continue; // dynamic / static
+                    byte[] ipBytes = BitConverter.GetBytes(row.dwAddr);
+                    string ip = $"{ipBytes[0]}.{ipBytes[1]}.{ipBytes[2]}.{ipBytes[3]}";
+                    string mac = $"{row.b0:X2}:{row.b1:X2}:{row.b2:X2}:{row.b3:X2}:{row.b4:X2}:{row.b5:X2}";
+                    result[ip] = mac;
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+            return result;
+        }
+
+        private static void TrySendArp(string ip)
+        {
+            try
+            {
+                if (!IPAddress.TryParse(ip, out var addr)) return;
+                uint dest = BitConverter.ToUInt32(addr.GetAddressBytes(), 0);
+                byte[] mac = new byte[6];
+                uint len = 6;
+                SendARP(dest, 0, mac, ref len);
+            }
+            catch { }
+        }
+
+        // ---------- names ----------
+
+        private static async Task<string> ReverseDnsAsync(string ip, CancellationToken ct)
+        {
+            try
+            {
+                var entry = await Dns.GetHostEntryAsync(ip)
+                    .WaitAsync(TimeSpan.FromMilliseconds(600), ct).ConfigureAwait(false);
+                return entry.HostName ?? "";
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        // ---------- direct DNS PTR query (fast, own timeout) ----------
+
+        private static byte[] BuildDnsPtrQuery(string ip)
+        {
+            var bytes = new List<byte>
+            {
+                0x1A, 0x2B, 0x01, 0x00, // ID, flags: recursion desired
+                0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+            };
+            if (IPAddress.TryParse(ip, out var addr))
+            {
+                byte[] parts = addr.GetAddressBytes();
+                for (int i = 3; i >= 0; i--)
+                {
+                    string label = parts[i].ToString();
+                    bytes.Add((byte)label.Length);
+                    bytes.AddRange(Encoding.ASCII.GetBytes(label));
+                }
+                foreach (string label in new[] { "in-addr", "arpa" })
+                {
+                    bytes.Add((byte)label.Length);
+                    bytes.AddRange(Encoding.ASCII.GetBytes(label));
+                }
+            }
+            bytes.Add(0x00);
+            bytes.Add(0x00); bytes.Add(0x0C); // PTR
+            bytes.Add(0x00); bytes.Add(0x01); // IN
+            return bytes.ToArray();
+        }
+
+        private static async Task<string> DnsPtrQueryAsync(
+            string ip, IReadOnlyList<IPAddress> dnsServers, CancellationToken ct)
+        {
+            foreach (var server in dnsServers)
+            {
+                try
+                {
+                    using var udp = new UdpClient();
+                    var endpoint = new IPEndPoint(server, 53);
+                    byte[] query = BuildDnsPtrQuery(ip);
+                    await udp.SendAsync(query, query.Length, endpoint).WaitAsync(ct).ConfigureAwait(false);
+                    var received = await udp.ReceiveAsync()
+                        .WaitAsync(TimeSpan.FromMilliseconds(700), ct).ConfigureAwait(false);
+                    string name = ParseDnsPtrResponse(received.Buffer, received.Buffer.Length);
+                    if (!string.IsNullOrEmpty(name)) return name;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch { }
+            }
+            return "";
+        }
+
+        private static string ParseDnsPtrResponse(byte[] data, int length)
+        {
+            try
+            {
+                if (length < 12) return "";
+                int qd = (data[4] << 8) | data[5];
+                int an = (data[6] << 8) | data[7];
+                int offset = 12;
+                for (int i = 0; i < qd; i++)
+                {
+                    if (!SkipDnsName(data, ref offset)) return "";
+                    offset += 4;
+                }
+                for (int i = 0; i < an; i++)
+                {
+                    if (!SkipDnsName(data, ref offset)) return "";
+                    if (offset + 10 > length) return "";
+                    int type = (data[offset] << 8) | data[offset + 1];
+                    int rdLength = (data[offset + 8] << 8) | data[offset + 9];
+                    offset += 10;
+                    if (offset + rdLength > length) return "";
+                    if (type == 12)
+                    {
+                        string name = ReadDnsName(data, offset);
+                        if (!string.IsNullOrEmpty(name)) return name;
+                    }
+                    offset += rdLength;
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        private static string CleanHostName(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            string s = raw.Trim().TrimEnd('.');
+            if (s.EndsWith(".local", StringComparison.OrdinalIgnoreCase)) s = s[..^6];
+            int dot = s.IndexOf('.');
+            if (dot > 0) s = s[..dot];
+            s = s.Trim();
+            if (s.Length == 0 || s.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+                s.Equals("unknown", StringComparison.OrdinalIgnoreCase) ||
+                IPAddress.TryParse(s, out _))
+                return "";
+            return s;
+        }
+
+        private static byte[] BuildNbstatQuery()
+        {
+            // NetBIOS first-level encoding of the wildcard name "*" followed by
+            // 15 null bytes: 0x20, "CK" (0x2A), then 30 x 'A' (0x00), terminator.
+            var list = new List<byte>
+            {
+                0x12, 0x34, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x20, (byte)'C', (byte)'K'
+            };
+            for (int i = 0; i < 30; i++) list.Add(0x41);
+            list.Add(0x00);
+            list.Add(0x00); list.Add(0x21); // NBSTAT
+            list.Add(0x00); list.Add(0x01); // IN
+            return list.ToArray();
+        }
+
+        private static async Task<string> QueryNetBiosNameAsync(string ip, CancellationToken ct)
+        {
+            try
+            {
+                if (!IPAddress.TryParse(ip, out var addr)) return "";
+                using var udp = new UdpClient();
+                var endpoint = new IPEndPoint(addr, 137);
+                byte[] query = BuildNbstatQuery();
+                await udp.SendAsync(query, query.Length, endpoint).WaitAsync(ct).ConfigureAwait(false);
+                var received = await udp.ReceiveAsync()
+                    .WaitAsync(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
+                return ParseNbstatResponse(received.Buffer);
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        private static string ParseNbstatResponse(byte[] data)
+        {
+            try
+            {
+                if (data.Length < 12) return "";
+                int qd = (data[4] << 8) | data[5];
+                int an = (data[6] << 8) | data[7];
+                int offset = 12;
+                for (int i = 0; i < qd; i++)
+                {
+                    if (!SkipDnsName(data, ref offset)) return "";
+                    offset += 4;
+                }
+                string fallback = "";
+                for (int i = 0; i < an; i++)
+                {
+                    if (!SkipDnsName(data, ref offset)) return "";
+                    if (offset + 10 > data.Length) return "";
+                    int type = (data[offset] << 8) | data[offset + 1];
+                    int rdLength = (data[offset + 8] << 8) | data[offset + 9];
+                    offset += 10;
+                    if (offset + rdLength > data.Length) return "";
+                    if (type == 0x0021 && rdLength >= 1)
+                    {
+                        int numNames = data[offset];
+                        int p = offset + 1;
+                        for (int n = 0; n < numNames && p + 18 <= offset + rdLength; n++, p += 18)
+                        {
+                            string name = Encoding.ASCII.GetString(data, p, 15).TrimEnd('\0', ' ');
+                            byte suffix = data[p + 15];
+                            ushort flags = (ushort)((data[p + 16] << 8) | data[p + 17]);
+                            bool group = (flags & 0x8000) != 0;
+                            if (name.Length == 0 || group) continue;
+                            if (suffix == 0x00) return name;
+                            if (fallback.Length == 0) fallback = name;
+                        }
+                    }
+                    offset += rdLength;
+                    if (fallback.Length > 0 && type == 0x0021) return fallback;
+                }
+                return fallback;
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        private static bool SkipDnsName(byte[] data, ref int offset)
+        {
+            int guard = 0;
+            while (offset < data.Length && guard++ < 128)
+            {
+                int len = data[offset];
+                if (len == 0)
+                {
+                    offset++;
+                    return true;
+                }
+                if ((len & 0xC0) == 0xC0)
+                {
+                    offset += 2;
+                    return true;
+                }
+                offset += 1 + len;
+            }
+            return false;
+        }
+
+        // ---------- mDNS reverse lookup ----------
+
+        private static bool IsPrivateAddress(IPAddress address)
+        {
+            byte[] b = address.GetAddressBytes();
+            if (b.Length != 4) return false;
+            if (b[0] == 10) return true;
+            if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+            if (b[0] == 192 && b[1] == 168) return true;
+            if (b[0] == 127) return true;
+            return false;
+        }
+
+        private static byte[] BuildPtrQuery(List<string> ips, bool quBit)
+        {
+            var bytes = new List<byte>
+            {
+                0x00, 0x00, 0x00, 0x00,
+                (byte)(ips.Count >> 8), (byte)(ips.Count & 0xFF),
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+            };
+            foreach (string ip in ips)
+            {
+                if (!IPAddress.TryParse(ip, out var addr)) continue;
+                byte[] parts = addr.GetAddressBytes();
+                for (int i = 3; i >= 0; i--)
+                {
+                    string label = parts[i].ToString();
+                    bytes.Add((byte)label.Length);
+                    bytes.AddRange(Encoding.ASCII.GetBytes(label));
+                }
+                foreach (string label in new[] { "in-addr", "arpa" })
+                {
+                    bytes.Add((byte)label.Length);
+                    bytes.AddRange(Encoding.ASCII.GetBytes(label));
+                }
+                bytes.Add(0);
+                bytes.Add(0x00); bytes.Add(0x0C); // PTR
+                bytes.Add((byte)(quBit ? 0x80 : 0x00)); bytes.Add(0x01); // QU + IN or IN
+            }
+            return bytes.ToArray();
+        }
+
+        private static async Task<Dictionary<string, string>> ResolveMdnsAsync(
+            List<string> ips, CancellationToken ct)
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (ips.Count == 0) return result;
+            try
+            {
+                using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                socket.Bind(new IPEndPoint(IPAddress.Any, 0));
+                var target = new IPEndPoint(IPAddress.Parse("224.0.0.251"), 5353);
+
+                for (int off = 0; off < ips.Count; off += 16)
+                {
+                    var chunk = ips.Skip(off).Take(16).ToList();
+                    byte[] packet = BuildPtrQuery(chunk, quBit: true);
+                    await socket.SendToAsync(packet, SocketFlags.None, target, ct).ConfigureAwait(false);
+                }
+
+                var deadline = DateTime.UtcNow.AddMilliseconds(1000);
+                byte[] buffer = new byte[4096];
+                while (DateTime.UtcNow < deadline)
+                {
+                    var remaining = deadline - DateTime.UtcNow;
+                    if (remaining <= TimeSpan.Zero) break;
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeout.CancelAfter(remaining);
+                    try
+                    {
+                        var received = await socket.ReceiveFromAsync(
+                            new ArraySegment<byte>(buffer), SocketFlags.None,
+                            new IPEndPoint(IPAddress.Any, 0), timeout.Token).ConfigureAwait(false);
+                        string responder = received.RemoteEndPoint is IPEndPoint ep
+                            ? ep.Address.ToString()
+                            : "";
+                        string name = ParseMdnsPtrResponse(buffer, received.ReceivedBytes);
+                        if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(responder) &&
+                            !result.ContainsKey(responder))
+                        {
+                            result[responder] = name;
+                        }
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch { }
+                }
+            }
+            catch { }
+            return result;
+        }
+
+        private static async Task<Dictionary<string, string>> ResolveLlnmrAsync(
+            List<string> ips, CancellationToken ct)
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (ips.Count == 0) return result;
+            try
+            {
+                using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                socket.Bind(new IPEndPoint(IPAddress.Any, 0));
+                var target = new IPEndPoint(IPAddress.Parse("224.0.0.252"), 5355);
+
+                for (int off = 0; off < ips.Count; off += 16)
+                {
+                    var chunk = ips.Skip(off).Take(16).ToList();
+                    byte[] packet = BuildPtrQuery(chunk, quBit: false);
+                    await socket.SendToAsync(packet, SocketFlags.None, target, ct).ConfigureAwait(false);
+                }
+
+                var deadline = DateTime.UtcNow.AddMilliseconds(700);
+                byte[] buffer = new byte[4096];
+                while (DateTime.UtcNow < deadline)
+                {
+                    var remaining = deadline - DateTime.UtcNow;
+                    if (remaining <= TimeSpan.Zero) break;
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeout.CancelAfter(remaining);
+                    try
+                    {
+                        var received = await socket.ReceiveFromAsync(
+                            new ArraySegment<byte>(buffer), SocketFlags.None,
+                            new IPEndPoint(IPAddress.Any, 0), timeout.Token).ConfigureAwait(false);
+                        string responder = received.RemoteEndPoint is IPEndPoint ep
+                            ? ep.Address.ToString()
+                            : "";
+                        string name = ParseMdnsPtrResponse(buffer, received.ReceivedBytes);
+                        if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(responder) &&
+                            !result.ContainsKey(responder))
+                        {
+                            result[responder] = name;
+                        }
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch { }
+                }
+            }
+            catch { }
+            return result;
+        }
+
+        private static string ParseMdnsPtrResponse(byte[] data, int length)
+        {
+            try
+            {
+                if (length < 12) return "";
+                int qd = (data[4] << 8) | data[5];
+                int an = (data[6] << 8) | data[7];
+                int offset = 12;
+                for (int i = 0; i < qd; i++)
+                {
+                    if (!SkipDnsName(data, ref offset)) return "";
+                    offset += 4;
+                }
+                for (int i = 0; i < an; i++)
+                {
+                    if (!SkipDnsName(data, ref offset)) return "";
+                    if (offset + 10 > length) return "";
+                    int type = (data[offset] << 8) | data[offset + 1];
+                    int rdLength = (data[offset + 8] << 8) | data[offset + 9];
+                    offset += 10;
+                    if (offset + rdLength > length) return "";
+                    if (type == 12) // PTR
+                    {
+                        string name = ReadDnsName(data, offset);
+                        if (!string.IsNullOrEmpty(name)) return name;
+                    }
+                    offset += rdLength;
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        private static string ReadDnsName(byte[] data, int offset)
+        {
+            var builder = new StringBuilder();
+            int guard = 0;
+            int pos = offset;
+            bool jumped = false;
+            while (pos < data.Length && guard++ < 128)
+            {
+                int len = data[pos];
+                if (len == 0) break;
+                if ((len & 0xC0) == 0xC0)
+                {
+                    if (pos + 1 >= data.Length) break;
+                    int pointer = ((len & 0x3F) << 8) | data[pos + 1];
+                    if (!jumped) offset = pos + 2;
+                    jumped = true;
+                    pos = pointer;
+                    continue;
+                }
+                pos++;
+                if (pos + len > data.Length) break;
+                if (builder.Length > 0) builder.Append('.');
+                builder.Append(Encoding.ASCII.GetString(data, pos, len));
+                pos += len;
+                if (jumped) { /* keep following within pointer chain */ }
+            }
+            return builder.ToString();
+        }
+
+        // ---------- vendor ----------
+
+        private static readonly string[] MobileVendorKeywords =
+        {
+            "samsung", "xiaomi", "huawei", "oppo", "vivo", "oneplus", "realme",
+            "motorola", "google", "sony", "lg electronics", "honor", "tecno",
+            "infinix", "itel", "nothing", "meizu", "zte", "nokia", "tcl", "apple"
+        };
+
+        private static readonly string[] PcVendorKeywords =
+        {
+            "dell", "hewlett", "hp inc", "lenovo", "asus", "acer", "msi",
+            "micro-star", "gigabyte", "intel", "microsoft", "razer", "apple"
+        };
+
+        private static readonly string[] ApVendorKeywords =
+        {
+            "ubiquiti", "aruba", "ruckus", "cambium", "meraki", "extreme networks",
+            "aerohive", "tp-link", "tenda", "totolink", "linksys", "belkin"
+        };
+
+        private static readonly string[] SwitchVendorKeywords =
+        {
+            "cisco", "netgear", "d-link", "mikrotik", "zyxel", "h3c", "ruijie",
+            "juniper", "huawei"
+        };
+
+        private async Task ResolveVendorsAsync(List<Candidate> candidates)
+        {
+            var pending = new List<Candidate>();
+            foreach (var c in candidates)
+            {
+                if (c.IsSelf) { c.Vendor = ""; continue; }
+                if (!IsRealMac(c.Mac)) continue;
+                if (_vendorCache.TryGetValue(c.Mac, out string? cached))
+                {
+                    c.Vendor = cached;
+                    continue;
+                }
+                if (IsLocallyAdministeredMac(c.Mac)) continue;
+                pending.Add(c);
+            }
+            if (pending.Count == 0 || DateTime.UtcNow < _vendorBlockedUntilUtc) return;
+
+            var gate = new SemaphoreSlim(6);
+            int blocked = 0;
+            var tasks = pending.Select(async c =>
+            {
+                await gate.WaitAsync(_cts.Token).ConfigureAwait(false);
+                try
+                {
+                    if (Volatile.Read(ref blocked) != 0) return;
+                    string url = $"https://api.maclookup.app/v2/macs/{Uri.EscapeDataString(c.Mac)}";
+                    using var resp = await VendorHttp.GetAsync(url, _cts.Token).ConfigureAwait(false);
+                    if ((int)resp.StatusCode == 429)
+                    {
+                        Interlocked.Exchange(ref blocked, 1);
+                        _vendorBlockedUntilUtc = DateTime.UtcNow.AddMinutes(10);
+                        return;
+                    }
+                    if (!resp.IsSuccessStatusCode) return;
+                    string json = await resp.Content.ReadAsStringAsync(_cts.Token).ConfigureAwait(false);
+                    using var doc = JsonDocument.Parse(json);
+                    var root = doc.RootElement;
+                    string company = root.TryGetProperty("company", out var comp) &&
+                                     comp.ValueKind == JsonValueKind.String
+                        ? (comp.GetString() ?? "").Trim()
+                        : "";
+                    _vendorCache[c.Mac] = company;
+                    c.Vendor = company;
+                }
+                catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // API unreachable: don't slow down every device of this scan.
+                    Interlocked.Exchange(ref blocked, 1);
+                    _vendorBlockedUntilUtc = DateTime.UtcNow.AddMinutes(2);
+                }
+                finally
+                {
+                    try { gate.Release(); } catch { }
+                }
+            }).ToList();
+            try { await Task.WhenAll(tasks).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (_cts.IsCancellationRequested) { throw; }
+            catch { }
+        }
+
+        // ---------- port probe ----------
+
+        private static readonly int[] ProbePorts =
+        {
+            80, 139, 443, 445, 3389, 9100, 62078
+        };
+
+        private static async Task ProbePortsAsync(List<Candidate> candidates, CancellationToken ct)
+        {
+            var gate = new SemaphoreSlim(48);
+            var tasks = new List<Task>();
+            foreach (var c in candidates)
+            {
+                if (!IPAddress.TryParse(c.Ip, out var addr)) continue;
+                foreach (int port in ProbePorts)
+                {
+                    await gate.WaitAsync(ct).ConfigureAwait(false);
+                    tasks.Add(Task.Run(async () =>
+                    {
+                        try
+                        {
+                            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            cts.CancelAfter(220);
+                            using var client = new TcpClient();
+                            await client.ConnectAsync(addr, port, cts.Token).ConfigureAwait(false);
+                            lock (c.OpenPorts) c.OpenPorts.Add(port);
+                        }
+                        catch { }
+                        finally
+                        {
+                            try { gate.Release(); } catch { }
+                        }
+                    }, ct));
+                }
+            }
+            try { await Task.WhenAll(tasks).ConfigureAwait(false); }
+            catch { }
+        }
+
+        // ---------- classification ----------
+
+        private static readonly string[] MobileNameKeywords =
+        {
+            "iphone", "ipad", "ipod", "android", "galaxy", "redmi", "xiaomi", "poco",
+            "huawei", "honor", "oppo", "vivo", "oneplus", "realme", "pixel", "moto",
+            "sm-", "tecno", "infinix", "itel"
+        };
+
+        private static readonly string[] PcNameKeywords =
+        {
+            "desktop", "laptop", "pc-", "pc_", "windows", "win-", "macbook", "imac",
+            "thinkpad", "latitude", "inspiron", "elitebook", "ideapad", "surface"
+        };
+
+        private static readonly string[] ApNameKeywords =
+        {
+            "access point", "accesspoint", "unifi", "omada", "wifi-ap", "repeater",
+            "extender", "wireless", "wlan"
+        };
+
+        private static readonly string[] RouterNameKeywords =
+        {
+            "archer", "deco", "orbi", "nighthawk", "router", "gateway", "fritz",
+            "speedport", "airties", "keenetic"
+        };
+
+        private static readonly string[] PrinterVendorKeywords =
+        {
+            "ricoh", "canon", "epson", "brother", "xerox", "kyocera", "lexmark",
+            "zebra", "oki data"
+        };
+
+        private static bool ContainsToken(string text, string token)
+        {
+            int index = 0;
+            while ((index = text.IndexOf(token, index, StringComparison.Ordinal)) >= 0)
+            {
+                bool startOk = index == 0 || !char.IsLetterOrDigit(text[index - 1]);
+                int end = index + token.Length;
+                bool endOk = end >= text.Length || !char.IsLetterOrDigit(text[end]);
+                if (startOk && endOk) return true;
+                index += token.Length;
+            }
+            return false;
+        }
+
+        private static DeviceKind Classify(Candidate c)
+        {
+            if (c.IsGateway) return DeviceKind.Router;
+            if (c.IsSelf) return DeviceKind.Computer;
+
+            string name = c.Name.ToLowerInvariant();
+            string vendor = c.Vendor.ToLowerInvariant();
+
+            // Printers and other office devices are neither PCs nor phones.
+            if (c.OpenPorts.Contains(9100) || name.Contains("printer") ||
+                PrinterVendorKeywords.Any(vendor.Contains))
+                return DeviceKind.Other;
+
+            if (name.Contains("switch")) return DeviceKind.Switch;
+            if (RouterNameKeywords.Any(name.Contains)) return DeviceKind.Router;
+            if (ApNameKeywords.Any(name.Contains) || ContainsToken(name, "ap") || ContainsToken(name, "wap"))
+                return DeviceKind.WirelessAp;
+            if (MobileNameKeywords.Any(name.Contains)) return DeviceKind.Mobile;
+            if (PcNameKeywords.Any(name.Contains)) return DeviceKind.Computer;
+
+            if (c.OpenPorts.Contains(62078)) return DeviceKind.Mobile; // iPhone/iPad lockdown port
+            if (c.OpenPorts.Contains(3389)) return DeviceKind.Computer; // Windows Remote Desktop
+
+            // Network-equipment vendors (checked before the generic SMB ports,
+            // which many routers also expose for USB sharing).
+            if (!string.IsNullOrEmpty(vendor))
+            {
+                if (vendor.Contains("ubiquiti") || vendor.Contains("aruba") ||
+                    vendor.Contains("ruckus") || vendor.Contains("cambium") ||
+                    vendor.Contains("meraki") || vendor.Contains("extreme networks") ||
+                    vendor.Contains("aerohive") || vendor.Contains("tp-link") ||
+                    vendor.Contains("tenda") || vendor.Contains("totolink") ||
+                    vendor.Contains("linksys") || vendor.Contains("belkin"))
+                    return DeviceKind.WirelessAp;
+
+                if (vendor.Contains("cisco") || vendor.Contains("netgear") ||
+                    vendor.Contains("d-link") || vendor.Contains("mikrotik") ||
+                    vendor.Contains("zyxel") || vendor.Contains("h3c") ||
+                    vendor.Contains("ruijie") || vendor.Contains("juniper"))
+                    return DeviceKind.Switch;
+            }
+
+            if (c.OpenPorts.Contains(445) || c.OpenPorts.Contains(139))
+                return DeviceKind.Computer; // Windows file sharing
+
+            if (!string.IsNullOrEmpty(vendor))
+            {
+                if (vendor.Contains("apple"))
+                {
+                    return (c.Ttl > 64 && c.Ttl <= 128) ? DeviceKind.Computer : DeviceKind.Mobile;
+                }
+                if (MobileVendorKeywords.Any(vendor.Contains)) return DeviceKind.Mobile;
+                if (PcVendorKeywords.Any(vendor.Contains)) return DeviceKind.Computer;
+            }
+
+            // Windows hosts typically reply to ping with TTL 128 (Linux/Android/embedded: 64).
+            if (c.Ttl > 64 && c.Ttl <= 128) return DeviceKind.Computer;
+            return DeviceKind.Other;
+        }
+
+        private static string MediumFor(Candidate c)
+        {
+            if (c.IsSelf) return c.SelfIsWifi ? "wifi" : "ethernet";
+            return c.Kind switch
+            {
+                DeviceKind.Router => "both",
+                DeviceKind.Mobile => "wifi",
+                DeviceKind.WirelessAp => "wifi",
+                DeviceKind.Switch => "ethernet",
+                _ => "lan"
+            };
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try { _cts.Cancel(); } catch { }
+            try { _scanSignal.Release(); } catch { }
+            try { SaveRegistry(); } catch { }
+            try { _cts.Dispose(); } catch { }
+        }
+    }
+}

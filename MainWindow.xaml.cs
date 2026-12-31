@@ -28,6 +28,8 @@ namespace NetworkSwitcherWidget
         private readonly SidePanelWindow _panel;
         private readonly ProcessNetworkMonitor _processMonitor;
         private readonly ActivityHistory _history;
+        private readonly DevicesPanelWindow _devicesPanel;
+        private readonly NetworkDeviceScanner _deviceScanner;
 
         // null = not resolved yet, "" = resolution failed, otherwise the address
         private string? _publicIp;
@@ -40,8 +42,10 @@ namespace NetworkSwitcherWidget
         private string _logoForDomain = "";
 
         private DateTime _lastPanelHoverUtc = DateTime.MinValue;
+        private DateTime _lastDevicesHoverUtc = DateTime.MinValue;
         private bool _qualityTestRunning;
         private volatile IReadOnlyList<ProcessNetUsage> _latestApps = Array.Empty<ProcessNetUsage>();
+        private volatile IReadOnlyList<NetworkDeviceInfo> _latestDevices = Array.Empty<NetworkDeviceInfo>();
 
         private UpdateInfo? _availableUpdate;
         private bool _updateCheckBusy;
@@ -71,6 +75,13 @@ namespace NetworkSwitcherWidget
             _processMonitor = new ProcessNetworkMonitor();
             _processMonitor.Updated += OnProcessNetUpdated;
             _processMonitor.Start();
+
+            _devicesPanel = new DevicesPanelWindow();
+            _devicesPanel.ApplyLanguage();
+            _deviceScanner = new NetworkDeviceScanner();
+            _deviceScanner.ScanStarted += OnDeviceScanStarted;
+            _deviceScanner.Updated += OnDevicesUpdated;
+            _deviceScanner.Start();
 
             ApplyLanguage();
             RefreshStatus(Loc.Get("StatusReady"), true);
@@ -140,12 +151,17 @@ namespace NetworkSwitcherWidget
             ActivityHandle.CornerRadius = Loc.IsRtl
                 ? new CornerRadius(9, 0, 0, 9)
                 : new CornerRadius(0, 9, 9, 0);
+            DeviceHandle.ToolTip = Loc.Get("TooltipDevices");
+            DeviceHandle.CornerRadius = Loc.IsRtl
+                ? new CornerRadius(0, 9, 9, 0)
+                : new CornerRadius(9, 0, 0, 9);
             BtnUpdateNow.Content = Loc.Get("UpdateNow");
             BtnUpdateLater.ToolTip = Loc.Get("UpdateLater");
             if (_availableUpdate is not null)
                 TbUpdateText.Text = Loc.Format("UpdateAvailable", _availableUpdate.LatestTag);
             FlowDirection = Loc.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
             _panel.ApplyLanguage();
+            _devicesPanel.ApplyLanguage();
             RenderPublicIp();
             RenderQuality();
         }
@@ -759,15 +775,89 @@ namespace NetworkSwitcherWidget
 
         private void ShowSidePanel()
         {
+            if (_devicesPanel.IsShown) _devicesPanel.HidePanel();
             ComputePanelPosition(out double left, out double top, out bool fromRight);
             _panel.ShowPanel(fromRight, left, top);
         }
 
+        private void ShowDevicesPanel()
+        {
+            if (_panel.IsShown) _panel.HidePanel();
+            _devicesPanel.SetDevices(_latestDevices);
+            ComputeDevicesPanelPosition(out double left, out double top, out bool fromRight);
+            _devicesPanel.ShowPanel(fromRight, left, top);
+            _deviceScanner.RequestScan();
+        }
+
+        private void DeviceHandle_MouseEnter(object sender, MouseEventArgs e)
+        {
+            _lastDevicesHoverUtc = DateTime.UtcNow;
+            if (!_devicesPanel.IsShown) ShowDevicesPanel();
+        }
+
+        private void DeviceHandle_Click(object sender, MouseButtonEventArgs e)
+        {
+            _lastDevicesHoverUtc = DateTime.UtcNow;
+            if (_devicesPanel.IsShown) _devicesPanel.HidePanel();
+            else ShowDevicesPanel();
+        }
+
         private void FollowPanel()
         {
-            if (!_panel.IsShown) return;
-            ComputePanelPosition(out double left, out double top, out _);
-            _panel.SetPosition(left, top);
+            if (_panel.IsShown)
+            {
+                ComputePanelPosition(out double left, out double top, out _);
+                _panel.SetPosition(left, top);
+            }
+            if (_devicesPanel.IsShown)
+            {
+                ComputeDevicesPanelPosition(out double left, out double top, out _);
+                _devicesPanel.SetPosition(left, top);
+            }
+        }
+
+        private void ComputeDevicesPanelPosition(out double left, out double top, out bool fromRight)
+        {
+            Rect wa = SystemParameters.WorkArea;
+            double w = _devicesPanel.Width;
+            bool preferRight = _devicesPanel.IsShown ? _devicesPanel.FromRight : !Loc.IsRtl;
+
+            double rightSide = Left + ActualWidth - 6;
+            double leftSide = Left - w + 6;
+
+            bool rightFits = rightSide + w <= wa.Right + 1;
+            bool leftFits = leftSide >= wa.Left - 1;
+
+            if (preferRight && rightFits)
+            {
+                fromRight = true;
+                left = rightSide;
+            }
+            else if (!preferRight && leftFits)
+            {
+                fromRight = false;
+                left = leftSide;
+            }
+            else if (rightFits)
+            {
+                fromRight = true;
+                left = rightSide;
+            }
+            else if (leftFits)
+            {
+                fromRight = false;
+                left = leftSide;
+            }
+            else
+            {
+                fromRight = preferRight;
+                left = Math.Max(wa.Left, Math.Min(preferRight ? rightSide : leftSide, wa.Right - w));
+            }
+
+            top = Top;
+            double maxTop = wa.Bottom - _devicesPanel.Height;
+            if (top > maxTop) top = Math.Max(wa.Top, maxTop);
+            if (top < wa.Top) top = wa.Top;
         }
 
         private void ComputePanelPosition(out double left, out double top, out bool fromRight)
@@ -814,45 +904,79 @@ namespace NetworkSwitcherWidget
             if (top < wa.Top) top = wa.Top;
         }
 
+        private static bool IsOver(Window window, Point cursor)
+        {
+            if (!window.IsVisible) return false;
+            try
+            {
+                Point topLeft = window.PointToScreen(new Point(0, 0));
+                Point bottomRight = window.PointToScreen(new Point(window.ActualWidth, window.ActualHeight));
+                return cursor.X >= topLeft.X && cursor.X <= bottomRight.X &&
+                       cursor.Y >= topLeft.Y && cursor.Y <= bottomRight.Y;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void OnDeviceScanStarted()
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_devicesPanel.IsShown) _devicesPanel.SetScanning(true);
+            }));
+        }
+
+        private void OnDevicesUpdated(IReadOnlyList<NetworkDeviceInfo> list)
+        {
+            _latestDevices = list;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_devicesPanel.IsShown) _devicesPanel.SetDevices(list);
+            }));
+        }
+
         private void HoverTimer_Tick(object? sender, EventArgs e)
         {
             if (!IsLoaded || !IsVisible || WindowState == WindowState.Minimized) return;
             if (!GetCursorPos(out POINT point)) return;
             var cursor = new Point(point.X, point.Y);
+            var now = DateTime.UtcNow;
 
             Point topLeft = PointToScreen(new Point(0, 0));
             Point bottomRight = PointToScreen(new Point(ActualWidth, ActualHeight));
 
-            bool nearEdge;
-            if (Loc.IsRtl)
-            {
-                nearEdge = cursor.X >= bottomRight.X - 34 && cursor.X <= bottomRight.X + 28 &&
-                           cursor.Y >= topLeft.Y - 8 && cursor.Y <= bottomRight.Y + 8;
-            }
-            else
-            {
-                nearEdge = cursor.X >= topLeft.X - 28 && cursor.X <= topLeft.X + 34 &&
-                           cursor.Y >= topLeft.Y - 8 && cursor.Y <= bottomRight.Y + 8;
-            }
+            bool nearLeft = cursor.X >= topLeft.X - 28 && cursor.X <= topLeft.X + 34 &&
+                            cursor.Y >= topLeft.Y - 8 && cursor.Y <= bottomRight.Y + 8;
+            bool nearRight = cursor.X >= bottomRight.X - 34 && cursor.X <= bottomRight.X + 28 &&
+                             cursor.Y >= topLeft.Y - 8 && cursor.Y <= bottomRight.Y + 8;
+            bool nearActivity = Loc.IsRtl ? nearRight : nearLeft;
+            bool nearDevices = Loc.IsRtl ? nearLeft : nearRight;
 
-            bool overPanel = false;
-            if (_panel.IsVisible)
-            {
-                Point panelTopLeft = _panel.PointToScreen(new Point(0, 0));
-                Point panelBottomRight = _panel.PointToScreen(new Point(_panel.ActualWidth, _panel.ActualHeight));
-                overPanel = cursor.X >= panelTopLeft.X && cursor.X <= panelBottomRight.X &&
-                            cursor.Y >= panelTopLeft.Y && cursor.Y <= panelBottomRight.Y;
-            }
+            bool overActivity = IsOver(_panel, cursor);
+            bool overDevices = IsOver(_devicesPanel, cursor);
 
-            if (nearEdge || overPanel)
+            if (nearActivity || overActivity)
             {
-                _lastPanelHoverUtc = DateTime.UtcNow;
+                _lastPanelHoverUtc = now;
                 if (!_panel.IsShown) ShowSidePanel();
                 else FollowPanel();
             }
-            else if (_panel.IsShown && (DateTime.UtcNow - _lastPanelHoverUtc).TotalMilliseconds > 450)
+            else if (_panel.IsShown && (now - _lastPanelHoverUtc).TotalMilliseconds > 450)
             {
                 _panel.HidePanel();
+            }
+
+            if (nearDevices || overDevices)
+            {
+                _lastDevicesHoverUtc = now;
+                if (!_devicesPanel.IsShown) ShowDevicesPanel();
+                else FollowPanel();
+            }
+            else if (_devicesPanel.IsShown && (now - _lastDevicesHoverUtc).TotalMilliseconds > 450)
+            {
+                _devicesPanel.HidePanel();
             }
         }
 
@@ -914,7 +1038,11 @@ namespace NetworkSwitcherWidget
             _hoverTimer.Stop();
             _processMonitor.Updated -= OnProcessNetUpdated;
             _processMonitor.Dispose();
+            _deviceScanner.ScanStarted -= OnDeviceScanStarted;
+            _deviceScanner.Updated -= OnDevicesUpdated;
+            _deviceScanner.Dispose();
             try { _panel.Close(); } catch { }
+            try { _devicesPanel.Close(); } catch { }
             try { _history.SaveNow(); } catch { }
             _monitor.Dispose();
             base.OnClosed(e);

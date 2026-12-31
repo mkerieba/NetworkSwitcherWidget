@@ -4,6 +4,23 @@ All notable changes to Network Switcher Widget are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.7.0] - 2026-12-31
+
+### Added
+
+- **Network devices slide-out panel**: a second handle on the opposite edge of
+  the widget opens (on mouse hover or click) a panel that scans the local subnet
+  automatically every ~10 seconds and lists every device with its **name**,
+  **type** (Computer / Laptop, Mobile, Router, Switch, Wireless AP, Other),
+  **IP address** and **connection medium**.
+- Discovery combines a parallel ping sweep + ARP table read, NetBIOS, mDNS and
+  LLMNR name queries, private DNS PTR lookups, cached MAC-vendor lookup and
+  port/TTL fingerprinting for device-type detection.
+- Persistent registry (`devices.json`) keyed by **MAC address**: devices are
+  recognised even after a name or IP change, and a **green light** marks devices
+  that came back to the network after being offline (including across app
+  restarts).
+
 ## [1.6.0] - 2026-12-30
 
 ### Added

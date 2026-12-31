@@ -6,7 +6,7 @@ A floating, always-on-top Windows widget that shows live network information and
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-5AA0FF)
 ![.NET](https://img.shields.io/badge/.NET-8.0-512BD4)
-![Version](https://img.shields.io/badge/version-1.6.0-4ADE80)
+![Version](https://img.shields.io/badge/version-1.7.0-4ADE80)
 ![License](https://img.shields.io/badge/license-free-4ADE80)
 
 ## Features
@@ -16,6 +16,7 @@ A floating, always-on-top Windows widget that shows live network information and
 - **Connection quality test** (grade + bottleneck diagnosis: download, upload, bufferbloat/congestion or latency).
 - **Slide-out side panel** with the total network activity graph and the **top 5 applications by download and by upload** over a rolling **10-second window** — shown with the real Windows application name and its app/company **logo** (Windows built-in components use the Microsoft logo; the executable file is in the tooltip) — each with live curves. Hover near the handle on the widget's edge to open it.
 - **Activity history**: the **History** button in the side panel opens a history view with the **same sections as the side panel** — total activity, top 5 apps download and top 5 apps upload with icons and average speeds — for a range picked from a popup menu (**last 30 minutes / last hour / last 24 hours / last week**). Total and per-application history is saved across restarts and updates live.
+- **Network devices panel**: hover the handle on the opposite edge of the widget for an automatic scan of the devices on the local network — **name, type** (Computer / Laptop, Mobile, Router, Switch, Wireless AP), **IP address and connection medium** — with a **green light** for devices that came back after a disconnection (recognised by MAC address even if renamed).
 - One-click gateway switching (Automatic/DHCP or configured static gateways).
 - Change the PC's static IPv4 address from the widget.
 - Gateway manager (names + IPs) and **Run at Windows startup** in Settings.
@@ -99,6 +100,7 @@ complete checklist and the `release.ps1` helper.
 - **اختبار جودة الاتصال**: يعرض مستوى الجودة (ممتاز/جيد/متوسط/ضعيف) ويحدد منطقة الاختناق (سرعة التنزيل، سرعة الرفع، ازدحام الشبكة، أو زمن الاستجابة).
 - **نافذة جانبية منزلقة** تعرض منحنيات نشاط الشبكة الكلي و**أعلى 5 تطبيقات استهلاكاً لسرعة التنزيل وأعلى 5 لسرعة الرفع** بمتوسط على مدى **10 ثوانٍ**، مع **اسم التطبيق الفعلي المثبّت على ويندوز** ولوجو التطبيق/الشركة الخاص به (مكوّنات ويندوز المدمجة تظهر بلوجو مايكروسوفت، والملف التنفيذي يظهر في التلميح) ومنحنيات حيّة لكل تطبيق. تُفتح بمجرد اقتراب مؤشر الماوس من المقبض على حافة الأداة.
 - **سجل النشاط**: زر **السجل** في اللوحة الجانبية يفتح عرض السجل **بنفس أقسام اللوحة الجانبية** — نشاط الشبكة الكلي، وأعلى 5 تطبيقات تنزيلاً، وأعلى 5 تطبيقات رفعاً مع الأيقونات والأسماء ومتوسط السرعات — لفترة تختارها من قائمة منبثقة (**آخر 30 دقيقة / آخر ساعة / آخر 24 ساعة / آخر أسبوع**). يُحفظ السجل الكلي وسجل كل تطبيق ويُستعاد بعد إعادة التشغيل ويتحدّث مباشرةً أثناء العرض.
+- **نافذة أجهزة الشبكة**: قرّب الماوس من المقبض على الحافة المقابلة للأداة لفحص أجهزة الشبكة المحلية تلقائياً — **الاسم، النوع** (كمبيوتر / لابتوب، موبايل، راوتر، سويتش، وحدة لاسلكية)، **عنوان IP ووسيلة الاتصال** — مع **ضوء أخضر** للجهاز الذي عاد إلى الشبكة بعد انقطاع (يُتعرَّف عليه عبر عنوان MAC حتى لو تغيّر اسمه أو عنوان IP).
 - تبديل البوابة بنقرة واحدة: تلقائي (DHCP) أو أي بوابة ثابتة تُضيفها.
 - تغيير عنوان IPv4 الثابت للجهاز من داخل الأداة.
 - إدارة خطوط البوابة، وخيار **التشغيل مع بدء ويندوز** من الإعدادات.

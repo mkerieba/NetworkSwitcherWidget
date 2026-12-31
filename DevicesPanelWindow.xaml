@@ -1,0 +1,122 @@
+<Window x:Class="NetworkSwitcherWidget.DevicesPanelWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:NetworkSwitcherWidget"
+        Title="Network Devices"
+        Width="544" Height="612"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        Focusable="False">
+    <Window.Resources>
+        <Style x:Key="PanelBtn" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource AccentDim}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource CardBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontFamily" Value="Segoe UI"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" CornerRadius="6" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Accent}"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource AccentDim}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Border x:Name="PanelBorder" Margin="8,8,8,10" CornerRadius="14"
+                Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
+                BorderThickness="1" Effect="{StaticResource CardShadow}">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="SlideTransform" X="0"/>
+            </Border.RenderTransform>
+            <Grid Margin="14,11,14,12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Header -->
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="◆" Foreground="{StaticResource Accent}" FontSize="8"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="TbDevTitle" Text="NETWORK DEVICES" FontFamily="Segoe UI"
+                                   FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
+                    </StackPanel>
+                    <TextBlock x:Name="TbDevStatus" Grid.Column="1" VerticalAlignment="Center"
+                               FontFamily="Segoe UI" FontSize="10" Foreground="{StaticResource TextMuted}"
+                               TextTrimming="CharacterEllipsis" MaxWidth="250"/>
+                </Grid>
+
+                <!-- Column headers -->
+                <Grid Grid.Row="1" Margin="8,10,8,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="110"/>
+                        <ColumnDefinition Width="108"/>
+                        <ColumnDefinition Width="96"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TbColDevice" Grid.Column="1" FontFamily="Segoe UI" FontSize="9.5"
+                               FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
+                    <TextBlock x:Name="TbColType" Grid.Column="2" FontFamily="Segoe UI" FontSize="9.5"
+                               FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
+                    <TextBlock x:Name="TbColIp" Grid.Column="3" FontFamily="Segoe UI" FontSize="9.5"
+                               FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
+                    <TextBlock x:Name="TbColConn" Grid.Column="4" FontFamily="Segoe UI" FontSize="9.5"
+                               FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
+                </Grid>
+
+                <Border Grid.Row="2" Height="1" Background="#FF2A2F3D" Margin="0,6,0,7"/>
+
+                <!-- Device list -->
+                <Grid Grid.Row="3">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="DevicesList"/>
+                    </ScrollViewer>
+                    <TextBlock x:Name="TbDevEmpty" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               FontFamily="Segoe UI" FontSize="11" Foreground="{StaticResource TextMuted}"
+                               Visibility="Collapsed" TextWrapping="Wrap" TextAlignment="Center"/>
+                </Grid>
+
+                <!-- Footer legend -->
+                <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="4,9,0,0">
+                    <Ellipse Width="8" Height="8" Fill="{StaticResource TextGood}"
+                             VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBlock x:Name="TbReturnedLegend" FontFamily="Segoe UI" FontSize="10"
+                               Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
