@@ -43,6 +43,7 @@ namespace NetworkSwitcherWidget
 
         private DateTime _lastPanelHoverUtc = DateTime.MinValue;
         private DateTime _lastDevicesHoverUtc = DateTime.MinValue;
+        private bool _modalDialogOpen;
         private bool _qualityTestRunning;
         private volatile IReadOnlyList<ProcessNetUsage> _latestApps = Array.Empty<ProcessNetUsage>();
         private volatile IReadOnlyList<NetworkDeviceInfo> _latestDevices = Array.Empty<NetworkDeviceInfo>();
@@ -78,6 +79,8 @@ namespace NetworkSwitcherWidget
 
             _devicesPanel = new DevicesPanelWindow();
             _devicesPanel.ApplyLanguage();
+            _devicesPanel.EditRequested += OnDeviceEditRequested;
+            _devicesPanel.SnmpRequested += OnDeviceSnmpRequested;
             _deviceScanner = new NetworkDeviceScanner();
             _deviceScanner.ScanStarted += OnDeviceScanStarted;
             _deviceScanner.Updated += OnDevicesUpdated;
@@ -453,7 +456,7 @@ namespace NetworkSwitcherWidget
             var match = _config.Gateways.FirstOrDefault(g => g.Ip == snap.GatewayInUse);
             if (match is not null)
             {
-                TbCurrentLine.Text = Loc.Format("CurrentLine", match.Name, match.Ip);
+                TbCurrentLine.Text = Loc.Format("CurrentLine", GatewayDisplayName(match), match.Ip);
             }
             else if (!string.IsNullOrEmpty(snap.GatewayInUse))
             {
@@ -485,10 +488,53 @@ namespace NetworkSwitcherWidget
             CboGateway.Items.Add(new ComboBoxItem { Content = Loc.Get("AutoDhcp"), Tag = "" });
             foreach (var g in _config.Gateways)
             {
-                CboGateway.Items.Add(new ComboBoxItem { Content = $"{g.Name} · {g.Ip}", Tag = g.Ip });
+                CboGateway.Items.Add(new ComboBoxItem { Content = $"{GatewayDisplayName(g)} · {g.Ip}", Tag = g.Ip });
             }
             CboGateway.SelectedIndex = 0;
             _suppressGatewaySelect = false;
+        }
+
+        /// <summary>
+        /// When a configured gateway line's IP matches a discovered network device,
+        /// display the device's name instead of the configured line name.
+        /// </summary>
+        private string DiscoveredNameForIp(string ip)
+        {
+            if (string.IsNullOrEmpty(ip)) return "";
+            foreach (var device in _latestDevices)
+            {
+                if (!string.Equals(device.Ip, ip, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.IsNullOrEmpty(device.DisplayName)) return device.DisplayName;
+            }
+            return "";
+        }
+
+        private string GatewayDisplayName(GatewayEntry gateway)
+        {
+            string discovered = DiscoveredNameForIp(gateway.Ip);
+            return string.IsNullOrEmpty(discovered) ? gateway.Name : discovered;
+        }
+
+        private void RefreshGatewayDisplayNames()
+        {
+            if (CboGateway.Items.Count == _config.Gateways.Count + 1)
+            {
+                for (int i = 0; i < _config.Gateways.Count; i++)
+                {
+                    if (CboGateway.Items[i + 1] is ComboBoxItem item)
+                    {
+                        GatewayEntry g = _config.Gateways[i];
+                        string label = $"{GatewayDisplayName(g)} · {g.Ip}";
+                        if (!Equals(item.Content, label)) item.Content = label;
+                    }
+                }
+            }
+            if (_current is not null)
+            {
+                var match = _config.Gateways.FirstOrDefault(g => g.Ip == _current.GatewayInUse);
+                if (match is not null)
+                    TbCurrentLine.Text = Loc.Format("CurrentLine", GatewayDisplayName(match), match.Ip);
+            }
         }
 
         private void RefreshAdapterList()
@@ -934,11 +980,49 @@ namespace NetworkSwitcherWidget
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (_devicesPanel.IsShown) _devicesPanel.SetDevices(list);
+                RefreshGatewayDisplayNames();
             }));
+        }
+
+        private void OnDeviceEditRequested(NetworkDeviceInfo device)
+        {
+            _modalDialogOpen = true;
+            try
+            {
+                var dlg = new DeviceEditDialog(device) { Owner = this };
+                if (dlg.ShowDialog() == true)
+                {
+                    _deviceScanner.UpdateDevice(
+                        device.Mac, dlg.ResultCustomName, dlg.ResultKindOverride, dlg.ResultSnmp);
+                }
+            }
+            finally
+            {
+                _modalDialogOpen = false;
+                _lastDevicesHoverUtc = DateTime.UtcNow;
+            }
+        }
+
+        private void OnDeviceSnmpRequested(NetworkDeviceInfo device)
+        {
+            IReadOnlyList<SnmpReading> history = _deviceScanner.GetSnmpHistory(device.Mac);
+            if (history.Count == 0) return;
+            _modalDialogOpen = true;
+            try
+            {
+                var dlg = new SnmpWindow(device, history) { Owner = this };
+                dlg.ShowDialog();
+            }
+            finally
+            {
+                _modalDialogOpen = false;
+                _lastDevicesHoverUtc = DateTime.UtcNow;
+            }
         }
 
         private void HoverTimer_Tick(object? sender, EventArgs e)
         {
+            if (_modalDialogOpen) return;
             if (!IsLoaded || !IsVisible || WindowState == WindowState.Minimized) return;
             if (!GetCursorPos(out POINT point)) return;
             var cursor = new Point(point.X, point.Y);
@@ -1041,6 +1125,8 @@ namespace NetworkSwitcherWidget
             _deviceScanner.ScanStarted -= OnDeviceScanStarted;
             _deviceScanner.Updated -= OnDevicesUpdated;
             _deviceScanner.Dispose();
+            _devicesPanel.EditRequested -= OnDeviceEditRequested;
+            _devicesPanel.SnmpRequested -= OnDeviceSnmpRequested;
             try { _panel.Close(); } catch { }
             try { _devicesPanel.Close(); } catch { }
             try { _history.SaveNow(); } catch { }

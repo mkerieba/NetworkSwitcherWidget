@@ -4,6 +4,37 @@ All notable changes to Network Switcher Widget are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.8.0] - 2026-12-31
+
+### Added
+
+- **Network devices panel upgrades**:
+  - The status light is **green only while the device is currently visible on
+    the network** and turns off while it is absent; offline devices stay in the
+    list with their light off.
+  - The **MAC address and device type** are shown under the device name.
+  - An **Edit** button per device opens a dialog to rename the device, choose
+    its type (Desktop, Laptop, Tablet, Mobile, Router, Switch, Wireless Access
+    Point, Network printer) and configure **SNMP reading** (version v1/v2c,
+    community, port).
+  - An **SNMP** button per device (enabled only when SNMP data exists) opens a
+    window with the latest SNMP reading (system group and interface table) and
+    the **history of previous readings**.
+- **SNMP monitoring** (v1/v2c GET/GETNEXT over UDP): polls configured online
+  devices and keeps reading history in `snmp.json`.
+- **Unified activity panel**: the separate History view has been merged into the
+  side panel — a range dropdown (**Live / Last 30 minutes / Last hour /
+  Last 24 hours / Last week**) switches the same interface between live and
+  historical activity (total graph + top 5 apps download/upload).
+- **Gateway line names from discovered devices**: when a configured gateway
+  line's IP matches a discovered device, the widget displays the device's name
+  instead of the configured line name.
+
+### Changed
+
+- Device types are now Desktop, Laptop, Tablet, Mobile, Router, Switch,
+  Wireless AP, Network printer and Other.
+
 ## [1.7.0] - 2026-12-31
 
 ### Added

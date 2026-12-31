@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
@@ -11,9 +10,10 @@ using System.Windows.Shapes;
 namespace NetworkSwitcherWidget
 {
     /// <summary>
-    /// Slide-out panel listing the devices discovered on the local network:
-    /// name, type, IP and connection medium, with a green light for devices
-    /// that came back after being offline.
+    /// Slide-out panel listing the devices discovered on the local network.
+    /// Green light = device is currently visible on the network (off when absent);
+    /// MAC address and type are shown under the device name; each row has Edit
+    /// and SNMP (enabled only when SNMP readings exist) buttons.
     /// </summary>
     public partial class DevicesPanelWindow : Window
     {
@@ -22,6 +22,9 @@ namespace NetworkSwitcherWidget
 
         public bool IsShown { get; private set; }
         public bool FromRight { get; private set; }
+
+        public event Action<NetworkDeviceInfo>? EditRequested;
+        public event Action<NetworkDeviceInfo>? SnmpRequested;
 
         public DevicesPanelWindow()
         {
@@ -35,7 +38,6 @@ namespace NetworkSwitcherWidget
             Title = Loc.Get("DevPanelTitle");
             TbDevTitle.Text = Loc.Get("DevPanelTitle");
             TbColDevice.Text = Loc.Get("DevColDevice");
-            TbColType.Text = Loc.Get("DevColType");
             TbColIp.Text = Loc.Get("DevColIp");
             TbColConn.Text = Loc.Get("DevColConn");
             TbReturnedLegend.Text = Loc.Get("DevReturnedLegend");
@@ -85,75 +87,79 @@ namespace NetworkSwitcherWidget
         {
             var row = new Border
             {
-                Background = new SolidColorBrush(Color.FromRgb(0x1F, 0x22, 0x2C)),
+                Background = new SolidColorBrush(d.IsOnline
+                    ? Color.FromRgb(0x1F, 0x22, 0x2C)
+                    : Color.FromRgb(0x19, 0x1C, 0x24)),
                 CornerRadius = new CornerRadius(7),
-                Padding = new Thickness(8, 6, 8, 6),
+                Padding = new Thickness(8, 5, 6, 5),
                 Margin = new Thickness(0, 0, 0, 3)
             };
 
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(108) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(106) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // Status light: green when the device returned after an outage.
+            // Light: green only while the device is currently visible on the network.
             var dot = new Ellipse
             {
-                Width = 8,
-                Height = 8,
+                Width = 9,
+                Height = 9,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center,
-                Fill = d.IsReturning
+                Fill = d.IsOnline
                     ? (Brush)FindResource("TextGood")
                     : new SolidColorBrush(Color.FromRgb(0x3A, 0x40, 0x52))
             };
-            if (d.IsReturning) dot.ToolTip = Loc.Get("DevReturnedTip");
+            dot.ToolTip = Loc.Get(d.IsOnline ? "DevLightOnline" : "DevLightOffline");
             Grid.SetColumn(dot, 0);
             grid.Children.Add(dot);
 
-            string displayName = !string.IsNullOrEmpty(d.Name)
-                ? d.Name
-                : (!string.IsNullOrEmpty(d.Vendor) ? ShortVendor(d.Vendor) : Loc.Get("DevUnknownName"));
+            string displayName = !string.IsNullOrEmpty(d.DisplayName)
+                ? d.DisplayName
+                : Loc.Get("DevUnknownName");
 
-            var nameText = new TextBlock
+            var info = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            info.Children.Add(new TextBlock
             {
                 Text = displayName,
                 FontFamily = new FontFamily("Segoe UI"),
                 FontSize = 11.5,
-                FontWeight = d.IsReturning ? FontWeights.SemiBold : FontWeights.Normal,
-                Foreground = (Brush)FindResource(d.IsReturning ? "TextGood" : "TextPrimary"),
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 0, 6, 0)
-            };
-            Grid.SetColumn(nameText, 1);
-            grid.Children.Add(nameText);
+                FontWeight = FontWeights.SemiBold,
+                Foreground = (Brush)FindResource(d.IsOnline ? "TextPrimary" : "TextMuted"),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
 
-            var typeText = new TextBlock
+            string macText = IsRealMac(d.Mac) ? d.Mac : "—";
+            info.Children.Add(new TextBlock
             {
-                Text = TypeLabel(d.Kind),
+                Text = Loc.Format("DevSubline", macText, TypeLabel(d.Kind)),
                 FontFamily = new FontFamily("Segoe UI"),
-                FontSize = 10.5,
+                FontSize = 9.5,
                 Foreground = (Brush)FindResource("TextMuted"),
-                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 0, 6, 0)
-            };
-            Grid.SetColumn(typeText, 2);
-            grid.Children.Add(typeText);
+                Margin = new Thickness(0, 1, 0, 0)
+            });
+            Grid.SetColumn(info, 1);
+            grid.Children.Add(info);
 
             var ipText = new TextBlock
             {
-                Text = d.Ip,
+                Text = string.IsNullOrEmpty(d.Ip) ? "—" : d.Ip,
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 10.5,
                 Foreground = (Brush)FindResource("TextPrimary"),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 4, 0)
             };
-            Grid.SetColumn(ipText, 3);
+            Grid.SetColumn(ipText, 2);
             grid.Children.Add(ipText);
 
             var connText = new TextBlock
@@ -165,29 +171,61 @@ namespace NetworkSwitcherWidget
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
-            Grid.SetColumn(connText, 4);
+            Grid.SetColumn(connText, 3);
             grid.Children.Add(connText);
+
+            var editButton = new Button
+            {
+                Content = Loc.Get("DevEdit"),
+                Style = (Style)FindResource("PanelBtn"),
+                FontSize = 9.5,
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(0, 0, 4, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = Loc.Get("DevEditTip")
+            };
+            editButton.Click += (_, _) => EditRequested?.Invoke(d);
+            Grid.SetColumn(editButton, 4);
+            grid.Children.Add(editButton);
+
+            var snmpButton = new Button
+            {
+                Content = Loc.Get("DevSnmp"),
+                Style = (Style)FindResource("PanelBtn"),
+                FontSize = 9.5,
+                Padding = new Thickness(7, 2, 7, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsEnabled = d.HasSnmpData,
+                ToolTip = Loc.Get(d.HasSnmpData ? "DevSnmpTip" : "DevSnmpNoData")
+            };
+            snmpButton.Click += (_, _) => SnmpRequested?.Invoke(d);
+            Grid.SetColumn(snmpButton, 5);
+            grid.Children.Add(snmpButton);
 
             row.Child = grid;
 
             var lines = new List<string> { displayName };
-            if (!string.IsNullOrEmpty(d.Name) && !string.IsNullOrEmpty(d.Vendor))
-                lines.Add(d.Vendor);
+            if (!string.IsNullOrEmpty(d.Vendor)) lines.Add(d.Vendor);
             lines.Add($"IP: {d.Ip}");
-            if (d.Mac.Split(':').Length == 6)
-                lines.Add($"MAC: {d.Mac}");
-            if (d.IsReturning) lines.Add(Loc.Get("DevReturnedTip"));
+            lines.Add($"MAC: {macText}");
+            lines.Add(Loc.Get(d.IsOnline ? "DevLightOnline" : "DevLightOffline"));
             row.ToolTip = string.Join("\n", lines);
             return row;
         }
 
+        private static bool IsRealMac(string mac) =>
+            !string.IsNullOrEmpty(mac) && mac.Length == 17 && mac.Count(c => c == ':') == 5;
+
         private static string TypeLabel(DeviceKind kind) => kind switch
         {
-            DeviceKind.Computer => Loc.Get("DevTypeComputer"),
+            DeviceKind.Desktop => Loc.Get("DevTypeDesktop"),
+            DeviceKind.Laptop => Loc.Get("DevTypeLaptop"),
+            DeviceKind.Tablet => Loc.Get("DevTypeTablet"),
             DeviceKind.Mobile => Loc.Get("DevTypeMobile"),
             DeviceKind.Router => Loc.Get("DevTypeRouter"),
             DeviceKind.Switch => Loc.Get("DevTypeSwitch"),
             DeviceKind.WirelessAp => Loc.Get("DevTypeWirelessAp"),
+            DeviceKind.NetworkPrinter => Loc.Get("DevTypePrinter"),
             _ => Loc.Get("DevTypeOther")
         };
 
@@ -198,33 +236,6 @@ namespace NetworkSwitcherWidget
             "both" => Loc.Get("DevConnBoth"),
             _ => Loc.Get("DevConnLan")
         };
-
-        private static string ShortVendor(string vendor)
-        {
-            string v = vendor.Trim();
-            int comma = v.IndexOf(',');
-            if (comma > 0) v = v[..comma];
-            string[] suffixes =
-            {
-                " corporation", " corporate", " corp.", " corp", " incorporated",
-                " inc.", " inc", " ltd.", " ltd", " limited", " llc", " co.", " co"
-            };
-            bool changed = true;
-            while (changed)
-            {
-                changed = false;
-                foreach (string suffix in suffixes)
-                {
-                    if (v.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-                    {
-                        v = v[..^suffix.Length].TrimEnd(' ', ',', '.');
-                        changed = true;
-                    }
-                }
-            }
-            if (v.Length > 22) v = v[..21] + "…";
-            return v;
-        }
 
         // ---------- sliding animation ----------
 

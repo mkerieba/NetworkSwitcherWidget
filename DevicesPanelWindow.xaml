@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:NetworkSwitcherWidget"
         Title="Network Devices"
-        Width="544" Height="612"
+        Width="640" Height="612"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -37,6 +37,9 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="{StaticResource AccentDim}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.35"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -75,7 +78,7 @@
                     </StackPanel>
                     <TextBlock x:Name="TbDevStatus" Grid.Column="1" VerticalAlignment="Center"
                                FontFamily="Segoe UI" FontSize="10" Foreground="{StaticResource TextMuted}"
-                               TextTrimming="CharacterEllipsis" MaxWidth="250"/>
+                               TextTrimming="CharacterEllipsis" MaxWidth="300"/>
                 </Grid>
 
                 <!-- Column headers -->
@@ -83,17 +86,16 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="16"/>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="110"/>
-                        <ColumnDefinition Width="108"/>
-                        <ColumnDefinition Width="96"/>
+                        <ColumnDefinition Width="106"/>
+                        <ColumnDefinition Width="88"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="TbColDevice" Grid.Column="1" FontFamily="Segoe UI" FontSize="9.5"
                                FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
-                    <TextBlock x:Name="TbColType" Grid.Column="2" FontFamily="Segoe UI" FontSize="9.5"
+                    <TextBlock x:Name="TbColIp" Grid.Column="2" FontFamily="Segoe UI" FontSize="9.5"
                                FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
-                    <TextBlock x:Name="TbColIp" Grid.Column="3" FontFamily="Segoe UI" FontSize="9.5"
-                               FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
-                    <TextBlock x:Name="TbColConn" Grid.Column="4" FontFamily="Segoe UI" FontSize="9.5"
+                    <TextBlock x:Name="TbColConn" Grid.Column="3" FontFamily="Segoe UI" FontSize="9.5"
                                FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
                 </Grid>
 

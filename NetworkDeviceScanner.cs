@@ -16,26 +16,34 @@ namespace NetworkSwitcherWidget
 {
     public enum DeviceKind
     {
-        Other,
-        Computer,
-        Mobile,
-        Router,
-        Switch,
-        WirelessAp
+        Other = 0,
+        Desktop = 1,
+        Mobile = 2,
+        Router = 3,
+        Switch = 4,
+        WirelessAp = 5,
+        Laptop = 6,
+        Tablet = 7,
+        NetworkPrinter = 8
     }
 
     public sealed class NetworkDeviceInfo
     {
         public string Mac { get; init; } = "";
         public string Name { get; init; } = "";
+        public string CustomName { get; init; } = "";
+        public string DisplayName { get; init; } = "";
         public string Ip { get; init; } = "";
         public DeviceKind Kind { get; init; }
+        public int KindOverride { get; init; } = -1;
         /// <summary>wifi, ethernet, both or lan</summary>
         public string Medium { get; init; } = "lan";
-        public bool IsReturning { get; init; }
+        public bool IsOnline { get; init; }
         public bool IsSelf { get; init; }
         public bool IsGateway { get; init; }
         public string Vendor { get; init; } = "";
+        public SnmpSettings Snmp { get; init; } = new();
+        public bool HasSnmpData { get; init; }
     }
 
     /// <summary>
@@ -58,6 +66,9 @@ namespace NetworkSwitcherWidget
         private readonly object _lock = new();
         private readonly Dictionary<string, DeviceRecord> _registry = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> _vendorCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _lastOnlineMacs = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DateTime> _lastSnmpPoll = new(StringComparer.OrdinalIgnoreCase);
+        private readonly SnmpService _snmp;
         private bool _started;
         private volatile bool _disposed;
         private DateTime _vendorBlockedUntilUtc = DateTime.MinValue;
@@ -76,14 +87,17 @@ namespace NetworkSwitcherWidget
         {
             public string Mac { get; set; } = "";
             public string Name { get; set; } = "";
+            public string CustomName { get; set; } = "";
             public string Vendor { get; set; } = "";
             public string Ip { get; set; } = "";
             public int Kind { get; set; }
+            public int KindOverride { get; set; } = -1;
             public string Medium { get; set; } = "lan";
-            public bool WasOffline { get; set; }
-            public bool Returned { get; set; }
             public long LastSeenUnix { get; set; }
             public int MissCount { get; set; }
+            public bool IsSelf { get; set; }
+            public bool IsGateway { get; set; }
+            public SnmpSettings Snmp { get; set; } = new();
         }
 
         private sealed class RegistryFile
@@ -103,14 +117,36 @@ namespace NetworkSwitcherWidget
             public bool IsSelf;
             public bool IsGateway;
             public bool SelfIsWifi;
+            public bool SelfIsLaptop;
             public int Ttl;
             public readonly HashSet<int> OpenPorts = new();
         }
 
         public NetworkDeviceScanner()
         {
+            _snmp = new SnmpService(Dir);
             LoadRegistry();
         }
+
+        public SnmpService Snmp => _snmp;
+
+        public void UpdateDevice(string mac, string customName, int kindOverride, SnmpSettings snmp)
+        {
+            if (string.IsNullOrEmpty(mac)) return;
+            lock (_lock)
+            {
+                if (!_registry.TryGetValue(mac, out var rec)) return;
+                rec.CustomName = (customName ?? "").Trim();
+                rec.KindOverride = kindOverride;
+                rec.Snmp = snmp ?? new SnmpSettings();
+                _lastSnmpPoll.Remove(mac);
+            }
+            SaveRegistry();
+            PublishOutput();
+            RequestScan();
+        }
+
+        public IReadOnlyList<SnmpReading> GetSnmpHistory(string mac) => _snmp.GetHistory(mac);
 
         public void Start()
         {
@@ -244,7 +280,8 @@ namespace NetworkSwitcherWidget
                         Ip = localIp.ToString(),
                         Name = Environment.MachineName,
                         IsSelf = true,
-                        SelfIsWifi = selfWifi
+                        SelfIsWifi = selfWifi,
+                        SelfIsLaptop = HasBattery()
                     };
 
                     var candidates = byKey.Values.ToList();
@@ -330,6 +367,7 @@ namespace NetworkSwitcherWidget
                         c.Medium = MediumFor(c);
                     }
 
+                    await PollSnmpAsync(candidates).ConfigureAwait(false);
                     ApplyScanResults(candidates);
                 }
                 catch (OperationCanceledException) when (_cts.IsCancellationRequested)
@@ -345,89 +383,126 @@ namespace NetworkSwitcherWidget
             catch { }
         }
 
-        // ---------- registry / returning logic ----------
+        // ---------- registry / publishing ----------
 
-        private void ApplyScanResults(List<Candidate> candidates)
+        private async Task PollSnmpAsync(List<Candidate> candidates)
         {
-            long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var output = new List<NetworkDeviceInfo>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
+            var toPoll = new List<(Candidate C, SnmpSettings Settings)>();
             lock (_lock)
             {
                 foreach (var c in candidates)
                 {
+                    if (c.IsSelf || string.IsNullOrEmpty(c.Mac)) continue;
+                    if (!_registry.TryGetValue(c.Mac, out var rec)) continue;
+                    if (rec.Snmp is null || !rec.Snmp.Enabled) continue;
+                    if (_lastSnmpPoll.TryGetValue(c.Mac, out var last) &&
+                        (DateTime.UtcNow - last).TotalSeconds < 10) continue;
+                    _lastSnmpPoll[c.Mac] = DateTime.UtcNow;
+                    toPoll.Add((c, rec.Snmp.Clone()));
+                }
+            }
+            if (toPoll.Count == 0) return;
+
+            var tasks = toPoll.Select(async item =>
+            {
+                try
+                {
+                    var reading = await _snmp.PollAsync(item.C.Ip, item.Settings, _cts.Token)
+                        .ConfigureAwait(false);
+                    if (reading is not null) _snmp.AddReading(item.C.Mac, reading);
+                }
+                catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+                catch { }
+            }).ToList();
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+
+        private void ApplyScanResults(List<Candidate> candidates)
+        {
+            long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            lock (_lock)
+            {
+                _lastOnlineMacs.Clear();
+                foreach (var c in candidates)
+                {
                     if (string.IsNullOrEmpty(c.Mac)) continue;
-                    seen.Add(c.Mac);
+                    _lastOnlineMacs.Add(c.Mac);
                     if (!_registry.TryGetValue(c.Mac, out var rec))
                     {
                         rec = new DeviceRecord { Mac = c.Mac };
                         _registry[c.Mac] = rec;
                     }
-                    if (rec.WasOffline)
-                    {
-                        rec.Returned = true;
-                        rec.WasOffline = false;
-                    }
-                    rec.MissCount = 0;
                     if (!string.IsNullOrEmpty(c.Name)) rec.Name = c.Name;
                     if (!string.IsNullOrEmpty(c.Vendor)) rec.Vendor = c.Vendor;
                     rec.Ip = c.Ip;
                     rec.Kind = (int)c.Kind;
                     rec.Medium = c.Medium;
                     rec.LastSeenUnix = nowUnix;
-
-                    output.Add(new NetworkDeviceInfo
-                    {
-                        Mac = c.Mac,
-                        Name = rec.Name,
-                        Ip = c.Ip,
-                        Kind = c.Kind,
-                        Medium = c.Medium,
-                        IsReturning = !c.IsSelf && rec.Returned,
-                        IsSelf = c.IsSelf,
-                        IsGateway = c.IsGateway,
-                        Vendor = rec.Vendor
-                    });
+                    rec.MissCount = 0;
+                    rec.IsSelf = c.IsSelf;
+                    rec.IsGateway = c.IsGateway;
                 }
-
                 foreach (var rec in _registry.Values)
                 {
-                    if (seen.Contains(rec.Mac)) continue;
+                    if (_lastOnlineMacs.Contains(rec.Mac)) continue;
                     rec.MissCount++;
-                    if (rec.MissCount >= 2 && !rec.WasOffline)
-                    {
-                        // Offline for at least two consecutive scans.
-                        rec.WasOffline = true;
-                        rec.Returned = false;
-                    }
                 }
             }
-
             SaveRegistry();
-            var ordered = output
-                .OrderByDescending(d => d.IsReturning)
-                .ThenBy(d => IpSortKey(d.Ip))
-                .ToList();
-            try { Updated?.Invoke(ordered); } catch { }
+            PublishOutput();
         }
 
         private void HandleNoNetwork()
         {
             lock (_lock)
             {
-                foreach (var rec in _registry.Values)
-                {
-                    rec.MissCount++;
-                    if (rec.MissCount >= 2 && !rec.WasOffline)
-                    {
-                        rec.WasOffline = true;
-                        rec.Returned = false;
-                    }
-                }
+                _lastOnlineMacs.Clear();
+                foreach (var rec in _registry.Values) rec.MissCount++;
             }
             SaveRegistry();
-            try { Updated?.Invoke(Array.Empty<NetworkDeviceInfo>()); } catch { }
+            PublishOutput();
+        }
+
+        private void PublishOutput()
+        {
+            var list = new List<NetworkDeviceInfo>();
+            lock (_lock)
+            {
+                foreach (var rec in _registry.Values)
+                {
+                    bool online = _lastOnlineMacs.Contains(rec.Mac);
+                    DeviceKind kind = rec.KindOverride >= 0 &&
+                                      Enum.IsDefined(typeof(DeviceKind), rec.KindOverride)
+                        ? (DeviceKind)rec.KindOverride
+                        : (DeviceKind)rec.Kind;
+                    if (!Enum.IsDefined(typeof(DeviceKind), kind)) kind = DeviceKind.Other;
+                    string display = !string.IsNullOrEmpty(rec.CustomName)
+                        ? rec.CustomName
+                        : (!string.IsNullOrEmpty(rec.Name) ? rec.Name : rec.Vendor);
+                    list.Add(new NetworkDeviceInfo
+                    {
+                        Mac = rec.Mac,
+                        Name = rec.Name,
+                        CustomName = rec.CustomName,
+                        DisplayName = display ?? "",
+                        Ip = rec.Ip,
+                        Kind = kind,
+                        KindOverride = rec.KindOverride,
+                        Medium = rec.Medium,
+                        IsOnline = online,
+                        IsSelf = online && rec.IsSelf,
+                        IsGateway = online && rec.IsGateway,
+                        Vendor = rec.Vendor,
+                        Snmp = rec.Snmp ?? new SnmpSettings(),
+                        HasSnmpData = _snmp.HasData(rec.Mac)
+                    });
+                }
+            }
+            var ordered = list
+                .OrderByDescending(d => d.IsOnline)
+                .ThenBy(d => IpSortKey(d.Ip))
+                .ToList();
+            try { Updated?.Invoke(ordered); } catch { }
         }
 
         private static long IpSortKey(string ip)
@@ -1197,15 +1272,24 @@ namespace NetworkSwitcherWidget
 
         private static readonly string[] MobileNameKeywords =
         {
-            "iphone", "ipad", "ipod", "android", "galaxy", "redmi", "xiaomi", "poco",
+            "iphone", "ipod", "android", "galaxy", "redmi", "xiaomi", "poco",
             "huawei", "honor", "oppo", "vivo", "oneplus", "realme", "pixel", "moto",
             "sm-", "tecno", "infinix", "itel"
         };
 
-        private static readonly string[] PcNameKeywords =
+        private static readonly string[] TabletNameKeywords =
         {
-            "desktop", "laptop", "pc-", "pc_", "windows", "win-", "macbook", "imac",
-            "thinkpad", "latitude", "inspiron", "elitebook", "ideapad", "surface"
+            "ipad", "tablet", "tab-", "tab_", "sm-t", "lenovo tab", "galaxy tab"
+        };
+
+        private static readonly string[] LaptopNameKeywords =
+        {
+            "laptop", "macbook", "notebook", "thinkpad", "ideapad", "elitebook", "latitude"
+        };
+
+        private static readonly string[] DesktopNameKeywords =
+        {
+            "desktop", "pc-", "pc_", "windows", "win-", "imac", "surface", "workstation"
         };
 
         private static readonly string[] ApNameKeywords =
@@ -1243,25 +1327,27 @@ namespace NetworkSwitcherWidget
         private static DeviceKind Classify(Candidate c)
         {
             if (c.IsGateway) return DeviceKind.Router;
-            if (c.IsSelf) return DeviceKind.Computer;
+            if (c.IsSelf) return c.SelfIsLaptop ? DeviceKind.Laptop : DeviceKind.Desktop;
 
             string name = c.Name.ToLowerInvariant();
             string vendor = c.Vendor.ToLowerInvariant();
 
-            // Printers and other office devices are neither PCs nor phones.
+            // Printers and other office devices.
             if (c.OpenPorts.Contains(9100) || name.Contains("printer") ||
                 PrinterVendorKeywords.Any(vendor.Contains))
-                return DeviceKind.Other;
+                return DeviceKind.NetworkPrinter;
 
             if (name.Contains("switch")) return DeviceKind.Switch;
             if (RouterNameKeywords.Any(name.Contains)) return DeviceKind.Router;
             if (ApNameKeywords.Any(name.Contains) || ContainsToken(name, "ap") || ContainsToken(name, "wap"))
                 return DeviceKind.WirelessAp;
+            if (TabletNameKeywords.Any(name.Contains)) return DeviceKind.Tablet;
             if (MobileNameKeywords.Any(name.Contains)) return DeviceKind.Mobile;
-            if (PcNameKeywords.Any(name.Contains)) return DeviceKind.Computer;
+            if (LaptopNameKeywords.Any(name.Contains)) return DeviceKind.Laptop;
+            if (DesktopNameKeywords.Any(name.Contains)) return DeviceKind.Desktop;
 
             if (c.OpenPorts.Contains(62078)) return DeviceKind.Mobile; // iPhone/iPad lockdown port
-            if (c.OpenPorts.Contains(3389)) return DeviceKind.Computer; // Windows Remote Desktop
+            if (c.OpenPorts.Contains(3389)) return DeviceKind.Desktop; // Windows Remote Desktop
 
             // Network-equipment vendors (checked before the generic SMB ports,
             // which many routers also expose for USB sharing).
@@ -1283,20 +1369,20 @@ namespace NetworkSwitcherWidget
             }
 
             if (c.OpenPorts.Contains(445) || c.OpenPorts.Contains(139))
-                return DeviceKind.Computer; // Windows file sharing
+                return DeviceKind.Desktop; // Windows file sharing
 
             if (!string.IsNullOrEmpty(vendor))
             {
                 if (vendor.Contains("apple"))
                 {
-                    return (c.Ttl > 64 && c.Ttl <= 128) ? DeviceKind.Computer : DeviceKind.Mobile;
+                    return (c.Ttl > 64 && c.Ttl <= 128) ? DeviceKind.Desktop : DeviceKind.Mobile;
                 }
                 if (MobileVendorKeywords.Any(vendor.Contains)) return DeviceKind.Mobile;
-                if (PcVendorKeywords.Any(vendor.Contains)) return DeviceKind.Computer;
+                if (PcVendorKeywords.Any(vendor.Contains)) return DeviceKind.Desktop;
             }
 
             // Windows hosts typically reply to ping with TTL 128 (Linux/Android/embedded: 64).
-            if (c.Ttl > 64 && c.Ttl <= 128) return DeviceKind.Computer;
+            if (c.Ttl > 64 && c.Ttl <= 128) return DeviceKind.Desktop;
             return DeviceKind.Other;
         }
 
@@ -1307,10 +1393,39 @@ namespace NetworkSwitcherWidget
             {
                 DeviceKind.Router => "both",
                 DeviceKind.Mobile => "wifi",
+                DeviceKind.Tablet => "wifi",
                 DeviceKind.WirelessAp => "wifi",
                 DeviceKind.Switch => "ethernet",
                 _ => "lan"
             };
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SYSTEM_POWER_STATUS
+        {
+            public byte ACLineStatus;
+            public byte BatteryFlag;
+            public byte BatteryLifePercent;
+            public byte SystemStatusFlag;
+            public int BatteryLifeTime;
+            public int BatteryFullLifeTime;
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+
+        private static bool HasBattery()
+        {
+            try
+            {
+                if (!GetSystemPowerStatus(out var status)) return false;
+                // BatteryFlag: 128 = no system battery, 255 = unknown.
+                return status.BatteryFlag != 128 && status.BatteryFlag != 255;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public void Dispose()
