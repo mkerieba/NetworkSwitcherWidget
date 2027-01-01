@@ -10,7 +10,7 @@
     <AssemblyName>NetworkSwitcherWidget</AssemblyName>
     <RootNamespace>NetworkSwitcherWidget</RootNamespace>
     <ApplicationIcon>logo.ico</ApplicationIcon>
-    <Version>1.10.0</Version>
+    <Version>1.11.0</Version>
     <Product>Network Switcher Widget</Product>
     <Description>Floating widget to display network info and switch gateways</Description>
     <Company>Eng. Mohamed Khairy</Company>
