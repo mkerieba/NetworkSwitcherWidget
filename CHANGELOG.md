@@ -4,6 +4,16 @@ All notable changes to Network Switcher Widget are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.11.0] - 2027-01-01
+
+### Added
+
+- **Reset button in the network devices panel**: deletes the saved record of
+  the **currently connected network** only (its devices, custom names/types and
+  SNMP settings) and immediately rescans so the devices on that network are
+  registered again from scratch. Other saved networks are left untouched. A
+  confirmation prompt is shown before deleting.
+
 ## [1.10.0] - 2027-01-01
 
 ### Added

@@ -25,6 +25,7 @@ namespace NetworkSwitcherWidget
 
         public event Action<NetworkDeviceInfo>? EditRequested;
         public event Action<NetworkDeviceInfo>? SnmpRequested;
+        public event Action? ResetRequested;
 
         public DevicesPanelWindow()
         {
@@ -40,10 +41,14 @@ namespace NetworkSwitcherWidget
             TbColDevice.Text = Loc.Get("DevColDevice");
             TbColIp.Text = Loc.Get("DevColIp");
             TbReturnedLegend.Text = Loc.Get("DevReturnedLegend");
+            BtnReset.Content = Loc.Get("DevReset");
+            BtnReset.ToolTip = Loc.Get("DevResetTip");
             TbDevEmpty.Text = Loc.Get("DevEmpty");
             UpdateStatusText();
             Render();
         }
+
+        private void Reset_Click(object sender, RoutedEventArgs e) => ResetRequested?.Invoke();
 
         public void SetScanning(bool scanning)
         {

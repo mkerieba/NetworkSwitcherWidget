@@ -81,6 +81,7 @@ namespace NetworkSwitcherWidget
             _devicesPanel.ApplyLanguage();
             _devicesPanel.EditRequested += OnDeviceEditRequested;
             _devicesPanel.SnmpRequested += OnDeviceSnmpRequested;
+            _devicesPanel.ResetRequested += OnDeviceResetRequested;
             _deviceScanner = new NetworkDeviceScanner();
             _deviceScanner.ScanStarted += OnDeviceScanStarted;
             _deviceScanner.Updated += OnDevicesUpdated;
@@ -1003,6 +1004,27 @@ namespace NetworkSwitcherWidget
             }
         }
 
+        private void OnDeviceResetRequested()
+        {
+            _modalDialogOpen = true;
+            try
+            {
+                var result = MessageBox.Show(
+                    this,
+                    Loc.Get("DevResetConfirm"),
+                    Loc.Get("DevResetTitle"),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (result == MessageBoxResult.Yes)
+                    _deviceScanner.ResetCurrentNetwork();
+            }
+            finally
+            {
+                _modalDialogOpen = false;
+                _lastDevicesHoverUtc = DateTime.UtcNow;
+            }
+        }
+
         private void OnDeviceSnmpRequested(NetworkDeviceInfo device)
         {
             IReadOnlyList<SnmpReading> history = _deviceScanner.GetSnmpHistory(device.Mac);
@@ -1127,6 +1149,7 @@ namespace NetworkSwitcherWidget
             _deviceScanner.Dispose();
             _devicesPanel.EditRequested -= OnDeviceEditRequested;
             _devicesPanel.SnmpRequested -= OnDeviceSnmpRequested;
+            _devicesPanel.ResetRequested -= OnDeviceResetRequested;
             try { _panel.Close(); } catch { }
             try { _devicesPanel.Close(); } catch { }
             try { _history.SaveNow(); } catch { }

@@ -174,6 +174,36 @@ namespace NetworkSwitcherWidget
             RequestScan();
         }
 
+        /// <summary>
+        /// Deletes the saved record of the currently connected network only
+        /// (its devices, custom names/types and SNMP settings) and requests an
+        /// immediate scan so the devices on it are registered again from scratch.
+        /// Other saved networks are not touched.
+        /// </summary>
+        public void ResetCurrentNetwork()
+        {
+            bool removed = false;
+            lock (_lock)
+            {
+                if (!string.IsNullOrEmpty(_currentNetworkKey) &&
+                    _networks.Remove(_currentNetworkKey))
+                {
+                    removed = true;
+                }
+                if (_legacyDevices is not null)
+                {
+                    _legacyDevices = null;
+                    removed = true;
+                }
+                _lastOnlineMacs.Clear();
+                _lastSnmpPoll.Clear();
+            }
+            if (!removed) return;
+            SaveRegistry();
+            PublishOutput();
+            RequestScan();
+        }
+
         public IReadOnlyList<SnmpReading> GetSnmpHistory(string mac) => _snmp.GetHistory(mac);
 
         public void Start()

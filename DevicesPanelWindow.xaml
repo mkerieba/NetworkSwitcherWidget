@@ -108,13 +108,23 @@
                                Visibility="Collapsed" TextWrapping="Wrap" TextAlignment="Center"/>
                 </Grid>
 
-                <!-- Footer legend -->
-                <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="4,9,0,0">
-                    <Ellipse Width="8" Height="8" Fill="{StaticResource TextGood}"
-                             VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock x:Name="TbReturnedLegend" FontFamily="Segoe UI" FontSize="10"
-                               Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
+                <!-- Footer legend + reset button -->
+                <Grid Grid.Row="4" Margin="4,9,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center"
+                                Margin="0,0,8,0">
+                        <Ellipse Width="8" Height="8" Fill="{StaticResource TextGood}"
+                                 VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="TbReturnedLegend" FontFamily="Segoe UI" FontSize="10"
+                                   Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <Button x:Name="BtnReset" Grid.Column="1" Content="Reset"
+                            Style="{StaticResource PanelBtn}" FontSize="9.5"
+                            Padding="8,3" VerticalAlignment="Center" Click="Reset_Click"/>
+                </Grid>
             </Grid>
         </Border>
     </Grid>
