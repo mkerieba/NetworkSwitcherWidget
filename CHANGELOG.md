@@ -4,6 +4,29 @@ All notable changes to Network Switcher Widget are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.10.0] - 2027-01-01
+
+### Added
+
+- **Network identity (per-network device registry)**: the devices registry is
+  now kept per network, identified by the gateway's **MAC address** (fallback:
+  gateway IP or subnet). Connecting through a gateway that was never seen
+  before creates a new record for that network and collects the devices on it;
+  reconnecting to a known gateway recalls that network and **only its devices**
+  (with online/offline status refreshed by the current scan). `devices.json`
+  is now version 2, and the old v1 flat registry is migrated automatically into
+  the first detected network.
+
+### Fixed
+
+- **Duplicated device shown online and offline at the same time**: devices are
+  keyed by normalized MAC inside their network and only the current network's
+  devices are listed. The PC running the widget is kept as a single entry per
+  network even when it is connected through several adapters (for example
+  Ethernet and Wi-Fi); its custom name, type and SNMP settings are carried over
+  to the active entry. Each device is now either online (green light) or
+  offline, never both.
+
 ## [1.9.0] - 2027-01-01
 
 ### Added

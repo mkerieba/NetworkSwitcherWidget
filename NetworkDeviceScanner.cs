@@ -9,6 +9,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -50,14 +51,16 @@ namespace NetworkSwitcherWidget
 
     /// <summary>
     /// Automatically discovers devices on the local subnet and keeps a
-    /// persistent registry keyed by MAC address:
+    /// persistent registry split per network (network = gateway MAC address):
     ///   - ARP/ping sweep for every address in the active interface's subnet
     ///   - names from NetBIOS (NBSTAT), mDNS reverse queries and reverse DNS
     ///   - vendor from the MAC OUI (cached, looked up online when needed)
     ///   - device type from hostname, open ports, vendor and ping TTL
-    ///   - devices are remembered across scans/restarts; a device that was
-    ///     offline and comes back is flagged IsReturning (green light), even if
-    ///     its name or IP changed.
+    ///   - connecting to a new gateway creates a new network record; returning
+    ///     to a known gateway recalls only that network's devices
+    ///   - each device is either online (green light) or offline, never both;
+    ///     the widget's own PC is kept as a single entry per network even when
+    ///     it has several adapters.
     /// </summary>
     public sealed class NetworkDeviceScanner : IDisposable
     {
@@ -66,7 +69,11 @@ namespace NetworkSwitcherWidget
         private readonly CancellationTokenSource _cts = new();
         private readonly SemaphoreSlim _scanSignal = new(0, int.MaxValue);
         private readonly object _lock = new();
-        private readonly Dictionary<string, DeviceRecord> _registry = new(StringComparer.OrdinalIgnoreCase);
+        // Registry is split per network, keyed by the gateway's MAC address (or a
+        // gateway-IP / subnet fallback when no gateway MAC is available).
+        private readonly Dictionary<string, NetworkRecord> _networks = new(StringComparer.OrdinalIgnoreCase);
+        private string _currentNetworkKey = "";
+        private List<DeviceRecord>? _legacyDevices;
         private readonly Dictionary<string, string> _vendorCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _lastOnlineMacs = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTime> _lastSnmpPoll = new(StringComparer.OrdinalIgnoreCase);
@@ -102,10 +109,28 @@ namespace NetworkSwitcherWidget
             public SnmpSettings Snmp { get; set; } = new();
         }
 
+        /// <summary>A discovered network: identified by its gateway, holding the devices seen on it.</summary>
+        private sealed class NetworkRecord
+        {
+            public string Key { get; set; } = "";
+            public string GatewayMac { get; set; } = "";
+            public string GatewayIp { get; set; } = "";
+            public string GatewayName { get; set; } = "";
+            public string Subnet { get; set; } = "";
+            public long FirstSeenUnix { get; set; }
+            public long LastSeenUnix { get; set; }
+            public List<DeviceRecord> Devices { get; set; } = new();
+        }
+
         private sealed class RegistryFile
         {
-            public int Version { get; set; } = 1;
-            public List<DeviceRecord> Devices { get; set; } = new();
+            public int Version { get; set; } = 2;
+            public string CurrentNetworkKey { get; set; } = "";
+            public List<NetworkRecord> Networks { get; set; } = new();
+
+            /// <summary>Legacy (v1) flat registry — read for migration only, never written.</summary>
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<DeviceRecord>? Devices { get; set; }
         }
 
         private sealed class Candidate
@@ -137,11 +162,12 @@ namespace NetworkSwitcherWidget
             if (string.IsNullOrEmpty(mac)) return;
             lock (_lock)
             {
-                if (!_registry.TryGetValue(mac, out var rec)) return;
+                var rec = FindDevice(GetNetwork(_currentNetworkKey), mac);
+                if (rec is null) return;
                 rec.CustomName = (customName ?? "").Trim();
                 rec.KindOverride = kindOverride;
                 rec.Snmp = snmp ?? new SnmpSettings();
-                _lastSnmpPoll.Remove(mac);
+                _lastSnmpPoll.Remove(rec.Mac);
             }
             SaveRegistry();
             PublishOutput();
@@ -259,6 +285,14 @@ namespace NetworkSwitcherWidget
                     uint localU = ToUInt(localIp);
                     uint maskU = prefix >= 32 ? 0xFFFFFFFFu : 0xFFFFFFFFu << (32 - prefix);
                     var arp = ReadArpTable();
+                    // Gateway MAC = identity of the network we are currently connected to.
+                    string gatewayMac = "";
+                    if (!string.IsNullOrEmpty(gatewayIp))
+                    {
+                        if (arp.TryGetValue(gatewayIp, out var arpGw) && IsRealMac(NormalizeMac(arpGw)))
+                            gatewayMac = NormalizeMac(arpGw);
+                        if (string.IsNullOrEmpty(gatewayMac)) gatewayMac = SendArpMac(gatewayIp);
+                    }
                     var byKey = new Dictionary<string, Candidate>(StringComparer.OrdinalIgnoreCase);
                     foreach (var pair in arp)
                     {
@@ -369,8 +403,19 @@ namespace NetworkSwitcherWidget
                         c.Medium = MediumFor(c);
                     }
 
-                    await PollSnmpAsync(candidates).ConfigureAwait(false);
-                    ApplyScanResults(candidates);
+                    var gatewayCandidate = candidates.FirstOrDefault(c => c.IsGateway);
+                    if (gatewayCandidate is not null && IsRealMac(NormalizeMac(gatewayCandidate.Mac)))
+                        gatewayMac = NormalizeMac(gatewayCandidate.Mac);
+                    string networkKey = IsRealMac(gatewayMac)
+                        ? "gw:" + gatewayMac
+                        : !string.IsNullOrEmpty(gatewayIp)
+                            ? "gwip:" + gatewayIp
+                            : $"net:{FromUInt(localU & maskU)}/{prefix}";
+                    string subnet = $"{FromUInt(localU & maskU)}/{prefix}";
+                    string gatewayName = gatewayCandidate?.Name ?? "";
+
+                    await PollSnmpAsync(candidates, networkKey).ConfigureAwait(false);
+                    ApplyScanResults(candidates, networkKey, gatewayIp, gatewayMac, gatewayName, subnet);
                 }
                 catch (OperationCanceledException) when (_cts.IsCancellationRequested)
                 {
@@ -387,16 +432,17 @@ namespace NetworkSwitcherWidget
 
         // ---------- registry / publishing ----------
 
-        private async Task PollSnmpAsync(List<Candidate> candidates)
+        private async Task PollSnmpAsync(List<Candidate> candidates, string networkKey)
         {
             var toPoll = new List<(Candidate C, SnmpSettings Settings)>();
             lock (_lock)
             {
+                var net = GetNetwork(networkKey);
                 foreach (var c in candidates)
                 {
                     if (c.IsSelf || string.IsNullOrEmpty(c.Mac)) continue;
-                    if (!_registry.TryGetValue(c.Mac, out var rec)) continue;
-                    if (rec.Snmp is null || !rec.Snmp.Enabled) continue;
+                    var rec = FindDevice(net, c.Mac);
+                    if (rec?.Snmp is null || !rec.Snmp.Enabled) continue;
                     if (_lastSnmpPoll.TryGetValue(c.Mac, out var last) &&
                         (DateTime.UtcNow - last).TotalSeconds < 10) continue;
                     _lastSnmpPoll[c.Mac] = DateTime.UtcNow;
@@ -419,21 +465,115 @@ namespace NetworkSwitcherWidget
             await Task.WhenAll(tasks).ConfigureAwait(false);
         }
 
-        private void ApplyScanResults(List<Candidate> candidates)
+        private const int MaxNetworks = 64;
+
+        private NetworkRecord? GetNetwork(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            return _networks.TryGetValue(key, out var net) ? net : null;
+        }
+
+        private static DeviceRecord? FindDevice(NetworkRecord? net, string mac)
+        {
+            if (net is null || string.IsNullOrEmpty(mac)) return null;
+            string key = NormalizeMac(mac);
+            foreach (var rec in net.Devices)
+            {
+                if (string.Equals(NormalizeMac(rec.Mac), key, StringComparison.OrdinalIgnoreCase))
+                    return rec;
+            }
+            return null;
+        }
+
+        private static string NormalizeMac(string mac)
+        {
+            if (string.IsNullOrWhiteSpace(mac)) return "";
+            string s = mac.Trim();
+            string candidate = s.Replace('-', ':').ToUpperInvariant();
+            if (candidate.Length == 17 && candidate.Count(c => c == ':') == 5)
+                return candidate;
+            if (candidate.Length == 12 && candidate.All(Uri.IsHexDigit))
+                return string.Join(":", Enumerable.Range(0, 6).Select(i => candidate.Substring(i * 2, 2)));
+            return s;
+        }
+
+        /// <summary>Merges a stale/duplicate record into the kept one, preserving user customisation.</summary>
+        private static void MergeDeviceRecord(DeviceRecord target, DeviceRecord source)
+        {
+            if (source.LastSeenUnix >= target.LastSeenUnix)
+            {
+                if (!string.IsNullOrEmpty(source.Name)) target.Name = source.Name;
+                if (!string.IsNullOrEmpty(source.Vendor)) target.Vendor = source.Vendor;
+                if (!string.IsNullOrEmpty(source.Ip)) target.Ip = source.Ip;
+                target.Kind = source.Kind;
+                if (!string.IsNullOrEmpty(source.Medium)) target.Medium = source.Medium;
+                target.LastSeenUnix = source.LastSeenUnix;
+                target.IsSelf = target.IsSelf || source.IsSelf;
+                target.IsGateway = target.IsGateway || source.IsGateway;
+            }
+            if (string.IsNullOrEmpty(target.CustomName) && !string.IsNullOrEmpty(source.CustomName))
+                target.CustomName = source.CustomName;
+            if (target.KindOverride < 0 && source.KindOverride >= 0)
+                target.KindOverride = source.KindOverride;
+            if ((target.Snmp is null || !target.Snmp.Enabled) && source.Snmp is { Enabled: true })
+                target.Snmp = source.Snmp;
+        }
+
+        private void ApplyScanResults(
+            List<Candidate> candidates, string networkKey, string gatewayIp,
+            string gatewayMac, string gatewayName, string subnet)
         {
             long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             lock (_lock)
             {
-                _lastOnlineMacs.Clear();
+                var onlineMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var c in candidates)
+                {
+                    if (!string.IsNullOrEmpty(c.Mac)) onlineMacs.Add(NormalizeMac(c.Mac));
+                }
+
+                // Each gateway (identified by MAC) owns its own network record and
+                // device list; switching to another gateway creates or recalls its record.
+                if (!_networks.TryGetValue(networkKey, out var net))
+                {
+                    if (_networks.Count >= MaxNetworks)
+                    {
+                        var oldest = _networks.Values.OrderBy(n => n.LastSeenUnix).FirstOrDefault();
+                        if (oldest is not null) _networks.Remove(oldest.Key);
+                    }
+                    net = new NetworkRecord { Key = networkKey, FirstSeenUnix = nowUnix };
+                    _networks[networkKey] = net;
+                    if (_legacyDevices is { Count: > 0 })
+                    {
+                        foreach (var legacy in _legacyDevices)
+                        {
+                            if (string.IsNullOrEmpty(legacy.Mac)) continue;
+                            legacy.Mac = NormalizeMac(legacy.Mac);
+                            var dup = FindDevice(net, legacy.Mac);
+                            if (dup is null) net.Devices.Add(legacy);
+                            else MergeDeviceRecord(dup, legacy);
+                        }
+                        _legacyDevices = null;
+                    }
+                }
+
+                _currentNetworkKey = networkKey;
+                net.LastSeenUnix = nowUnix;
+                if (!string.IsNullOrEmpty(gatewayMac)) net.GatewayMac = NormalizeMac(gatewayMac);
+                if (!string.IsNullOrEmpty(gatewayIp)) net.GatewayIp = gatewayIp;
+                if (!string.IsNullOrEmpty(subnet)) net.Subnet = subnet;
+
                 foreach (var c in candidates)
                 {
                     if (string.IsNullOrEmpty(c.Mac)) continue;
-                    _lastOnlineMacs.Add(c.Mac);
-                    if (!_registry.TryGetValue(c.Mac, out var rec))
+                    string mac = NormalizeMac(c.Mac);
+                    var rec = FindDevice(net, mac);
+                    if (rec is null)
                     {
-                        rec = new DeviceRecord { Mac = c.Mac };
-                        _registry[c.Mac] = rec;
+                        rec = new DeviceRecord { Mac = mac };
+                        net.Devices.Add(rec);
                     }
+                    rec.Mac = mac;
                     if (!string.IsNullOrEmpty(c.Name)) rec.Name = c.Name;
                     if (!string.IsNullOrEmpty(c.Vendor)) rec.Vendor = c.Vendor;
                     rec.Ip = c.Ip;
@@ -443,12 +583,47 @@ namespace NetworkSwitcherWidget
                     rec.MissCount = 0;
                     rec.IsSelf = c.IsSelf;
                     rec.IsGateway = c.IsGateway;
+                    rec.Snmp ??= new SnmpSettings();
                 }
-                foreach (var rec in _registry.Values)
+
+                // Gateway name: freshly resolved name, else the stored device name.
+                string gwName = gatewayName;
+                if (string.IsNullOrEmpty(gwName) && !string.IsNullOrEmpty(net.GatewayMac))
+                    gwName = FindDevice(net, net.GatewayMac)?.Name ?? "";
+                if (!string.IsNullOrEmpty(gwName)) net.GatewayName = gwName;
+
+                // The widget's own PC may be seen through several adapters on the same
+                // network (e.g. Ethernet and Wi-Fi): keep only the online entry and
+                // carry over its custom name / type / SNMP settings.
+                var selfOnline = candidates.FirstOrDefault(c => c.IsSelf && !string.IsNullOrEmpty(c.Mac));
+                if (selfOnline is not null)
                 {
-                    if (_lastOnlineMacs.Contains(rec.Mac)) continue;
+                    var selfRec = FindDevice(net, selfOnline.Mac);
+                    if (selfRec is not null)
+                    {
+                        foreach (var other in net.Devices
+                            .Where(d => d.IsSelf && !ReferenceEquals(d, selfRec))
+                            .ToList())
+                        {
+                            if (string.IsNullOrEmpty(selfRec.CustomName) && !string.IsNullOrEmpty(other.CustomName))
+                                selfRec.CustomName = other.CustomName;
+                            if (selfRec.KindOverride < 0 && other.KindOverride >= 0)
+                                selfRec.KindOverride = other.KindOverride;
+                            if ((selfRec.Snmp is null || !selfRec.Snmp.Enabled) && other.Snmp is { Enabled: true })
+                                selfRec.Snmp = other.Snmp;
+                            net.Devices.Remove(other);
+                        }
+                    }
+                }
+
+                foreach (var rec in net.Devices)
+                {
+                    if (onlineMacs.Contains(NormalizeMac(rec.Mac))) continue;
                     rec.MissCount++;
                 }
+
+                _lastOnlineMacs.Clear();
+                foreach (string mac in onlineMacs) _lastOnlineMacs.Add(mac);
             }
             SaveRegistry();
             PublishOutput();
@@ -459,7 +634,9 @@ namespace NetworkSwitcherWidget
             lock (_lock)
             {
                 _lastOnlineMacs.Clear();
-                foreach (var rec in _registry.Values) rec.MissCount++;
+                var net = GetNetwork(_currentNetworkKey);
+                if (net is not null)
+                    foreach (var rec in net.Devices) rec.MissCount++;
             }
             SaveRegistry();
             PublishOutput();
@@ -470,34 +647,39 @@ namespace NetworkSwitcherWidget
             var list = new List<NetworkDeviceInfo>();
             lock (_lock)
             {
-                foreach (var rec in _registry.Values)
+                // Only the devices of the currently connected network are listed.
+                var net = GetNetwork(_currentNetworkKey);
+                if (net is not null)
                 {
-                    bool online = _lastOnlineMacs.Contains(rec.Mac);
-                    DeviceKind kind = rec.KindOverride >= 0 &&
-                                      Enum.IsDefined(typeof(DeviceKind), rec.KindOverride)
-                        ? (DeviceKind)rec.KindOverride
-                        : (DeviceKind)rec.Kind;
-                    if (!Enum.IsDefined(typeof(DeviceKind), kind)) kind = DeviceKind.Other;
-                    string display = !string.IsNullOrEmpty(rec.CustomName)
-                        ? rec.CustomName
-                        : (!string.IsNullOrEmpty(rec.Name) ? rec.Name : rec.Vendor);
-                    list.Add(new NetworkDeviceInfo
+                    foreach (var rec in net.Devices)
                     {
-                        Mac = rec.Mac,
-                        Name = rec.Name,
-                        CustomName = rec.CustomName,
-                        DisplayName = display ?? "",
-                        Ip = rec.Ip,
-                        Kind = kind,
-                        KindOverride = rec.KindOverride,
-                        Medium = rec.Medium,
-                        IsOnline = online,
-                        IsSelf = online && rec.IsSelf,
-                        IsGateway = online && rec.IsGateway,
-                        Vendor = rec.Vendor,
-                        Snmp = rec.Snmp ?? new SnmpSettings(),
-                        HasSnmpData = _snmp.HasData(rec.Mac)
-                    });
+                        bool online = _lastOnlineMacs.Contains(NormalizeMac(rec.Mac));
+                        DeviceKind kind = rec.KindOverride >= 0 &&
+                                          Enum.IsDefined(typeof(DeviceKind), rec.KindOverride)
+                            ? (DeviceKind)rec.KindOverride
+                            : (DeviceKind)rec.Kind;
+                        if (!Enum.IsDefined(typeof(DeviceKind), kind)) kind = DeviceKind.Other;
+                        string display = !string.IsNullOrEmpty(rec.CustomName)
+                            ? rec.CustomName
+                            : (!string.IsNullOrEmpty(rec.Name) ? rec.Name : rec.Vendor);
+                        list.Add(new NetworkDeviceInfo
+                        {
+                            Mac = rec.Mac,
+                            Name = rec.Name,
+                            CustomName = rec.CustomName,
+                            DisplayName = display ?? "",
+                            Ip = rec.Ip,
+                            Kind = kind,
+                            KindOverride = rec.KindOverride,
+                            Medium = rec.Medium,
+                            IsOnline = online,
+                            IsSelf = online && rec.IsSelf,
+                            IsGateway = online && rec.IsGateway,
+                            Vendor = rec.Vendor,
+                            Snmp = rec.Snmp ?? new SnmpSettings(),
+                            HasSnmpData = _snmp.HasData(rec.Mac)
+                        });
+                    }
                 }
             }
             var ordered = list
@@ -518,13 +700,68 @@ namespace NetworkSwitcherWidget
             {
                 if (!File.Exists(RegistryPath)) return;
                 var file = JsonSerializer.Deserialize<RegistryFile>(File.ReadAllText(RegistryPath));
-                if (file?.Devices is null) return;
-                foreach (var rec in file.Devices)
+                if (file is null) return;
+
+                if (file.Networks is { Count: > 0 })
                 {
-                    if (string.IsNullOrEmpty(rec.Mac)) continue;
-                    rec.MissCount = 0;
-                    _registry[rec.Mac] = rec;
-                    if (!string.IsNullOrEmpty(rec.Vendor)) _vendorCache[rec.Mac] = rec.Vendor;
+                    foreach (var net in file.Networks)
+                    {
+                        if (net is null || string.IsNullOrEmpty(net.Key)) continue;
+                        var clean = new NetworkRecord
+                        {
+                            Key = net.Key,
+                            GatewayMac = NormalizeMac(net.GatewayMac ?? ""),
+                            GatewayIp = net.GatewayIp ?? "",
+                            GatewayName = net.GatewayName ?? "",
+                            Subnet = net.Subnet ?? "",
+                            FirstSeenUnix = net.FirstSeenUnix,
+                            LastSeenUnix = net.LastSeenUnix
+                        };
+                        if (net.Devices is not null)
+                        {
+                            foreach (var rec in net.Devices)
+                            {
+                                if (rec is null || string.IsNullOrEmpty(rec.Mac)) continue;
+                                rec.Mac = NormalizeMac(rec.Mac);
+                                rec.MissCount = 0;
+                                rec.Ip ??= "";
+                                rec.Name ??= "";
+                                rec.CustomName ??= "";
+                                rec.Vendor ??= "";
+                                rec.Medium ??= "lan";
+                                rec.Snmp ??= new SnmpSettings();
+                                var existing = FindDevice(clean, rec.Mac);
+                                if (existing is null) clean.Devices.Add(rec);
+                                else MergeDeviceRecord(existing, rec);
+                                if (!string.IsNullOrEmpty(rec.Vendor)) _vendorCache[rec.Mac] = rec.Vendor;
+                            }
+                        }
+                        _networks[clean.Key] = clean;
+                    }
+                    _currentNetworkKey = !string.IsNullOrEmpty(file.CurrentNetworkKey) &&
+                                         _networks.ContainsKey(file.CurrentNetworkKey)
+                        ? file.CurrentNetworkKey
+                        : _networks.Values.OrderByDescending(n => n.LastSeenUnix).First().Key;
+                }
+                else if (file.Devices is { Count: > 0 })
+                {
+                    // v1 flat registry: its devices are attached to the first network
+                    // detected after this upgrade (then saved in the v2 per-network format).
+                    _legacyDevices = new List<DeviceRecord>();
+                    foreach (var rec in file.Devices)
+                    {
+                        if (rec is null || string.IsNullOrEmpty(rec.Mac)) continue;
+                        rec.Mac = NormalizeMac(rec.Mac);
+                        rec.MissCount = 0;
+                        rec.Ip ??= "";
+                        rec.Name ??= "";
+                        rec.CustomName ??= "";
+                        rec.Vendor ??= "";
+                        rec.Medium ??= "lan";
+                        rec.Snmp ??= new SnmpSettings();
+                        _legacyDevices.Add(rec);
+                        if (!string.IsNullOrEmpty(rec.Vendor)) _vendorCache[rec.Mac] = rec.Vendor;
+                    }
                 }
             }
             catch { }
@@ -535,17 +772,32 @@ namespace NetworkSwitcherWidget
             try
             {
                 Directory.CreateDirectory(Dir);
-                RegistryFile file;
+                string json;
                 lock (_lock)
                 {
-                    file = new RegistryFile
+                    var file = new RegistryFile
                     {
-                        Devices = _registry.Values
-                            .OrderBy(r => r.Mac, StringComparer.OrdinalIgnoreCase)
+                        Version = 2,
+                        CurrentNetworkKey = _currentNetworkKey,
+                        Networks = _networks.Values
+                            .OrderBy(n => n.FirstSeenUnix)
+                            .Select(n => new NetworkRecord
+                            {
+                                Key = n.Key,
+                                GatewayMac = n.GatewayMac,
+                                GatewayIp = n.GatewayIp,
+                                GatewayName = n.GatewayName,
+                                Subnet = n.Subnet,
+                                FirstSeenUnix = n.FirstSeenUnix,
+                                LastSeenUnix = n.LastSeenUnix,
+                                Devices = n.Devices
+                                    .OrderBy(d => d.Mac, StringComparer.OrdinalIgnoreCase)
+                                    .ToList()
+                            })
                             .ToList()
                     };
+                    json = JsonSerializer.Serialize(file);
                 }
-                string json = JsonSerializer.Serialize(file);
                 string tmp = RegistryPath + ".tmp";
                 File.WriteAllText(tmp, json);
                 File.Move(tmp, RegistryPath, true);
@@ -711,6 +963,23 @@ namespace NetworkSwitcherWidget
                 SendARP(dest, 0, mac, ref len);
             }
             catch { }
+        }
+
+        private static string SendArpMac(string ip)
+        {
+            try
+            {
+                if (!IPAddress.TryParse(ip, out var addr)) return "";
+                uint dest = BitConverter.ToUInt32(addr.GetAddressBytes(), 0);
+                byte[] mac = new byte[6];
+                uint len = 6;
+                if (SendARP(dest, 0, mac, ref len) != 0 || len < 6) return "";
+                return string.Join(":", mac.Take(6).Select(b => b.ToString("X2")));
+            }
+            catch
+            {
+                return "";
+            }
         }
 
         // ---------- names ----------
