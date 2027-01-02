@@ -4,6 +4,47 @@ All notable changes to Network Switcher Widget are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.12.0] - 2027-01-02
+
+### Added
+
+- **Network profiles redesign**: the device registry is now a set of profiles,
+  one per network, identified by the **gateway's MAC address** or — when the
+  MAC cannot be read — a **gateway fingerprint** (HTTP/TLS/name signals). A
+  gateway never registered before creates a new profile and the app **asks for
+  the network name**; reconnecting to a known gateway recalls only its profile.
+  `devices.json` is now version 3 (v1/v2 registries migrate automatically).
+- **Devices panel highlighting**: the PC running the widget is highlighted and
+  labelled **(You)**; the gateway device is highlighted and labelled
+  **(Your Gateway)**; devices that also exist in other saved profiles show those
+  **network names** beside them; the panel header shows the active profile name.
+- **Switch button per device**: adds/removes that device's IP in the gateway
+  list used by the main window's gateway dropdown (replaces the removed
+  gateway-settings dialog, whose gateway editor is gone).
+- **Per-profile activity history**: download/upload history is stored in
+  `history_<profile>.json` per network and restored when reconnecting; the
+  legacy `history.json` migrates into the first profile.
+- **Per-profile SNMP history**: SNMP readings are stored in
+  `snmp_<profile>.json` per network (SNMP settings were already part of the
+  profile's devices); the legacy `snmp.json` migrates into the first profile.
+- **Language and Windows-startup options** moved into the About dialog.
+
+### Changed
+
+- **Automatic updates**: the Update button is replaced by an update
+  notification with an automatic download and a completion progress line.
+  When the download finishes, a restart confirmation window appears with a
+  **10-second countdown**; if the user does not decline, the widget restarts
+  and installs automatically.
+- **Larger ISP logo** in the main widget.
+- Virtual/VPN adapters (e.g. Radmin VPN) are ignored when detecting the network
+  through which the PC reaches the internet.
+
+### Removed
+
+- **Gateway settings button and dialog** (gateway list is managed from the
+  devices panel's Switch buttons; language/startup moved to About).
+
 ## [1.11.0] - 2027-01-01
 
 ### Added

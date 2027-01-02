@@ -117,6 +117,12 @@ namespace NetworkSwitcherWidget
                 MaxBuckets = maxBuckets;
             }
 
+            public void Reset()
+            {
+                Buckets.Clear();
+                Current = null;
+            }
+
             public void Add(ActivityHistory owner, long t, IReadOnlyList<ProcessNetUsage>? apps)
             {
                 long bucketStart = t / BucketSeconds * BucketSeconds;
@@ -220,7 +226,81 @@ namespace NetworkSwitcherWidget
         private static readonly string Dir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "NetworkSwitcherWidget");
-        private static readonly string FilePath = Path.Combine(Dir, "history.json");
+        private static readonly string LegacyPath = Path.Combine(Dir, "history.json");
+
+        private readonly string _legacyPath = LegacyPath;
+        private string _path = LegacyPath;
+        private string _profileKey = "";
+        private bool _legacyLoaded;
+
+        public string ProfileKey => _profileKey;
+
+        /// <summary>Returns the history file used by a network profile.</summary>
+        public static string ProfileFilePath(string profileKey)
+        {
+            var sb = new System.Text.StringBuilder("history_");
+            foreach (char c in profileKey ?? "")
+                sb.Append(char.IsLetterOrDigit(c) || c == '_' ? c : '-');
+            return Path.Combine(Dir, sb + ".json");
+        }
+
+        /// <summary>
+        /// Switches the in-memory history to the given network profile: the current
+        /// profile's data is saved, then that profile's saved history is loaded.
+        /// Before the first profile is known the legacy history.json is used and
+        /// migrated into the first profile that becomes active.
+        /// </summary>
+        public void SetProfile(string profileKey)
+        {
+            profileKey ??= "";
+            if (string.Equals(_profileKey, profileKey, StringComparison.OrdinalIgnoreCase)) return;
+
+            if (string.IsNullOrEmpty(_profileKey) && _legacyLoaded)
+            {
+                _legacyLoaded = false;
+                _profileKey = profileKey;
+                _path = ProfileFilePath(profileKey);
+                if (File.Exists(_path))
+                {
+                    ResetState();
+                    LoadFrom(_path);
+                }
+                else
+                {
+                    _dirty = true;
+                    SaveNow();
+                    try { File.Delete(_legacyPath); } catch { }
+                }
+                return;
+            }
+
+            SaveNow();
+            _profileKey = profileKey;
+            _path = ProfileFilePath(profileKey);
+            ResetState();
+            LoadFrom(_path);
+        }
+
+        private void ResetState()
+        {
+            _seconds.Clear();
+            _minutes.Clear();
+            _tens.Clear();
+            _curMinuteKey = -1;
+            _minD = _minU = 0;
+            _minN = 0;
+            _curTenKey = -1;
+            _tenD = _tenU = 0;
+            _tenN = 0;
+            _lastSaveUtc = DateTime.MinValue;
+            _dirty = false;
+            _appsByKey.Clear();
+            _appsById.Clear();
+            _nextAppId = 1;
+            _app5s.Reset();
+            _app1m.Reset();
+            _app10m.Reset();
+        }
 
         private sealed class AppMetaDto
         {
@@ -253,7 +333,8 @@ namespace NetworkSwitcherWidget
 
         public ActivityHistory()
         {
-            Load();
+            LoadFrom(_path);
+            _legacyLoaded = File.Exists(_legacyPath);
         }
 
         public static long ToUnix(DateTime time) =>
@@ -529,7 +610,7 @@ namespace NetworkSwitcherWidget
 
         public void SaveNow()
         {
-            if (!_dirty && File.Exists(FilePath)) return;
+            if (!_dirty && File.Exists(_path)) return;
             try
             {
                 Directory.CreateDirectory(Dir);
@@ -555,9 +636,9 @@ namespace NetworkSwitcherWidget
                     App10m = ToDto(_app10m.Buckets)
                 };
                 string json = JsonSerializer.Serialize(file);
-                string tmp = FilePath + ".tmp";
+                string tmp = _path + ".tmp";
                 File.WriteAllText(tmp, json);
-                File.Move(tmp, FilePath, true);
+                File.Move(tmp, _path, true);
                 _dirty = false;
             }
             catch
@@ -600,12 +681,12 @@ namespace NetworkSwitcherWidget
                 level.Buckets.RemoveRange(0, level.Buckets.Count - level.MaxBuckets);
         }
 
-        private void Load()
+        private void LoadFrom(string path)
         {
             try
             {
-                if (!File.Exists(FilePath)) return;
-                var file = JsonSerializer.Deserialize<HistoryFile>(File.ReadAllText(FilePath));
+                if (!File.Exists(path)) return;
+                var file = JsonSerializer.Deserialize<HistoryFile>(File.ReadAllText(path));
                 if (file is null) return;
                 if (file.Seconds is not null)
                 {

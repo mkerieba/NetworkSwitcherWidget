@@ -67,6 +67,25 @@ namespace NetworkSwitcherWidget
                 .FirstOrDefault(n => string.Equals(n.Name, name, StringComparison.OrdinalIgnoreCase));
         }
 
+        private static readonly string[] VirtualAdapterKeywords =
+        {
+            "vpn", "virtual", "vethernet", "hyper-v", "wsl", "loopback", "tap ", "tap-",
+            "tun ", "wireguard", "tailscale", "zerotier", "hamachi", "radmin", "vmware",
+            "virtualbox", "vbox", "bluetooth", "teredo", "isatap", "pseudo"
+        };
+
+        /// <summary>VPN / virtual / tunnel adapters that are not real LAN or Wi-Fi networks.</summary>
+        public static bool IsVirtualAdapter(NetworkInterface ni)
+        {
+            if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel ||
+                ni.NetworkInterfaceType == NetworkInterfaceType.Ppp) return true;
+            string text = ((ni.Description ?? "") + " " + (ni.Name ?? "")).ToLowerInvariant();
+            foreach (string keyword in VirtualAdapterKeywords)
+                if (text.Contains(keyword, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
         /// <summary>
         /// The network card Windows actually routes internet traffic through:
         /// asks the routing table for the best interface towards the internet
@@ -88,8 +107,7 @@ namespace NetworkSwitcherWidget
                     var match = NetworkInterface.GetAllNetworkInterfaces()
                         .FirstOrDefault(n =>
                             n.OperationalStatus == OperationalStatus.Up &&
-                            n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
-                            n.NetworkInterfaceType != NetworkInterfaceType.Tunnel &&
+                            !IsVirtualAdapter(n) &&
                             GetInterfaceIndex(n) == (int)bestIndex);
                     if (match is not null) return match;
                 }
@@ -106,8 +124,7 @@ namespace NetworkSwitcherWidget
             var candidates = NetworkInterface.GetAllNetworkInterfaces()
                 .Where(n =>
                     n.OperationalStatus == OperationalStatus.Up &&
-                    n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
-                    n.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
+                    !IsVirtualAdapter(n))
                 .ToList();
 
             // 1. The interface holding the lowest-metric default route.

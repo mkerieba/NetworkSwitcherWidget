@@ -59,12 +59,67 @@ namespace NetworkSwitcherWidget
         private const int MaxHistoryPerDevice = 120;
         private readonly object _lock = new();
         private readonly Dictionary<string, List<SnmpReading>> _history = new(StringComparer.OrdinalIgnoreCase);
-        private readonly string _path;
+        private readonly string _dir;
+        private readonly string _legacyPath;
+        private string _profileKey = "";
+        private string _path;
+        private bool _legacyLoaded;
 
         public SnmpService(string directory)
         {
-            _path = Path.Combine(directory, "snmp.json");
-            Load();
+            _dir = directory;
+            _legacyPath = Path.Combine(directory, "snmp.json");
+            _path = _legacyPath;
+            LoadInto(_path);
+            _legacyLoaded = File.Exists(_legacyPath);
+        }
+
+        public string ProfileKey
+        {
+            get { lock (_lock) return _profileKey; }
+        }
+
+        public static string ProfileFilePath(string directory, string prefix, string profileKey)
+        {
+            var sb = new StringBuilder(profileKey.Length + prefix.Length);
+            sb.Append(prefix);
+            foreach (char c in profileKey)
+                sb.Append(char.IsLetterOrDigit(c) || c == '_' ? c : '-');
+            return Path.Combine(directory, sb + ".json");
+        }
+
+        /// <summary>Switches to the readings history of another network profile.</summary>
+        public void SetProfile(string profileKey)
+        {
+            profileKey ??= "";
+            lock (_lock)
+            {
+                if (string.Equals(_profileKey, profileKey, StringComparison.OrdinalIgnoreCase)) return;
+                if (string.IsNullOrEmpty(_profileKey) && _legacyLoaded)
+                {
+                    // First profile after upgrading from the single snmp.json:
+                    // migrate the legacy readings into that profile.
+                    _legacyLoaded = false;
+                    _profileKey = profileKey;
+                    _path = ProfileFilePath(_dir, "snmp_", profileKey);
+                    if (File.Exists(_path))
+                    {
+                        _history.Clear();
+                        LoadInto(_path);
+                    }
+                    else
+                    {
+                        SaveLocked();
+                        try { File.Delete(_legacyPath); } catch { }
+                    }
+                    return;
+                }
+                SaveLocked();
+                _profileKey = profileKey;
+                _path = ProfileFilePath(_dir, "snmp_", profileKey);
+                _history.Clear();
+                LoadInto(_path);
+            }
         }
 
         public bool HasData(string mac)
@@ -104,21 +159,18 @@ namespace NetworkSwitcherWidget
             }
         }
 
-        private void Load()
+        private void LoadInto(string path)
         {
             try
             {
-                if (!File.Exists(_path)) return;
+                if (!File.Exists(path)) return;
                 var data = JsonSerializer.Deserialize<Dictionary<string, List<SnmpReading>>>(
-                    File.ReadAllText(_path));
+                    File.ReadAllText(path));
                 if (data is null) return;
-                lock (_lock)
+                foreach (var pair in data)
                 {
-                    foreach (var pair in data)
-                    {
-                        if (pair.Value is not null && pair.Value.Count > 0)
-                            _history[pair.Key] = pair.Value;
-                    }
+                    if (pair.Value is not null && pair.Value.Count > 0)
+                        _history[pair.Key] = pair.Value;
                 }
             }
             catch { }

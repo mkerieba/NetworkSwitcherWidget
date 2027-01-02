@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="About"
-        Width="440"
+        Width="460"
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
@@ -55,6 +55,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- Logo, name, version -->
@@ -96,16 +97,39 @@
             </Grid>
         </Border>
 
-        <TextBlock x:Name="TbUpdateStatus" Grid.Row="3" Margin="0,12,0,0"
+        <!-- Language and startup -->
+        <Border Grid.Row="3" Margin="0,12,0,0" Padding="12,10" CornerRadius="8"
+                Background="#FF1C1E26" BorderBrush="{StaticResource CardBorder}" BorderThickness="1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="TbLangLabel" Grid.Row="0" Grid.Column="0" FontSize="11"
+                           Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
+                <ComboBox x:Name="CboLanguage" Grid.Row="0" Grid.Column="1" Style="{StaticResource DarkCombo}"
+                          MinWidth="140" HorizontalAlignment="Right"
+                          SelectionChanged="Language_SelectionChanged"/>
+                <CheckBox x:Name="ChkStartup" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                          Margin="0,10,0,0" FontFamily="Segoe UI" FontSize="12"
+                          Foreground="{StaticResource TextPrimary}"
+                          Checked="Startup_Changed" Unchecked="Startup_Changed"/>
+            </Grid>
+        </Border>
+
+        <TextBlock x:Name="TbUpdateStatus" Grid.Row="4" Margin="0,12,0,0"
                    FontSize="11" TextWrapping="Wrap"
                    Foreground="{StaticResource TextMuted}"/>
 
         <!-- Actions -->
-        <Grid Grid.Row="4" Margin="0,14,0,0">
+        <Grid Grid.Row="5" Margin="0,14,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Orientation="Horizontal">
@@ -114,9 +138,7 @@
                 <Button x:Name="BtnWhatsNew" Style="{StaticResource DlgBtn}" Margin="8,0,0,0"
                         Click="WhatsNew_Click"/>
             </StackPanel>
-            <Button x:Name="BtnUpdate" Grid.Column="2" Style="{StaticResource DlgBtn}"
-                    Margin="0,0,8,0" Visibility="Collapsed" Click="Update_Click"/>
-            <Button x:Name="BtnClose" Grid.Column="3" Style="{StaticResource DlgBtn}"
+            <Button x:Name="BtnClose" Grid.Column="2" Style="{StaticResource DlgBtn}"
                     IsCancel="True" Click="Close_Click"/>
         </Grid>
     </Grid>

@@ -1,5 +1,7 @@
+using System;
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -8,17 +10,31 @@ namespace NetworkSwitcherWidget
     public partial class AboutDialog : Window
     {
         private UpdateInfo? _available;
+        private bool _initializing = true;
 
-        /// <summary>
-        /// Set when the user asks to install the update found by this dialog,
-        /// so the main window can start the download/install flow.
-        /// </summary>
-        public UpdateInfo? UpdateRequested { get; private set; }
+        /// <summary>Raised when "Check for updates" finds a new release; the main window starts the automatic download flow.</summary>
+        public event Action<UpdateInfo>? UpdateRequested;
 
         public AboutDialog()
         {
             InitializeComponent();
+            var cfg = ConfigStore.Load();
+            foreach (var lang in Loc.Available)
+            {
+                CboLanguage.Items.Add(new ComboBoxItem { Content = lang.NativeName, Tag = lang.Code });
+            }
+            var current = Loc.ByCode(cfg.Language);
+            foreach (var item in CboLanguage.Items)
+            {
+                if (item is ComboBoxItem cbi && (string)cbi.Tag == current.Code)
+                {
+                    CboLanguage.SelectedItem = cbi;
+                    break;
+                }
+            }
+            ChkStartup.IsChecked = cfg.RunAtStartup;
             ApplyLanguage();
+            _initializing = false;
         }
 
         private void ApplyLanguage()
@@ -31,9 +47,10 @@ namespace NetworkSwitcherWidget
             TbAuthor.Text = Loc.Get("AboutAuthor");
             TbRepoLabel.Text = Loc.Get("AboutRepoLabel");
             TbRepo.Text = UpdateService.RepositoryUrl;
+            TbLangLabel.Text = Loc.Get("SLanguage");
+            ChkStartup.Content = Loc.Get("SStartup");
             BtnCheck.Content = Loc.Get("AboutCheckUpdates");
             BtnWhatsNew.Content = Loc.Get("AboutWhatsNew");
-            BtnUpdate.Content = Loc.Get("UpdateNow");
             BtnClose.Content = Loc.Get("AboutClose");
 
             FlowDirection = Loc.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
@@ -42,10 +59,33 @@ namespace NetworkSwitcherWidget
             TbUpdateStatus.Text = "";
         }
 
+        private void Language_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_initializing) return;
+            if (CboLanguage.SelectedItem is ComboBoxItem cbi && cbi.Tag is string code)
+            {
+                Loc.Set(code);
+                ApplyLanguage();
+                var cfg = ConfigStore.Load();
+                cfg.Language = code;
+                ConfigStore.Save(cfg);
+            }
+        }
+
+        private void Startup_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            bool enable = ChkStartup.IsChecked == true;
+            if (enable) StartupManager.Enable();
+            else StartupManager.Disable();
+            var cfg = ConfigStore.Load();
+            cfg.RunAtStartup = enable;
+            ConfigStore.Save(cfg);
+        }
+
         private async void Check_Click(object sender, RoutedEventArgs e)
         {
             BtnCheck.IsEnabled = false;
-            BtnUpdate.Visibility = Visibility.Collapsed;
             _available = null;
             TbUpdateStatus.Foreground = (Brush)TryFindResource("TextMuted");
             TbUpdateStatus.Text = Loc.Get("AboutChecking");
@@ -57,8 +97,8 @@ namespace NetworkSwitcherWidget
                 {
                     _available = info;
                     TbUpdateStatus.Foreground = (Brush)TryFindResource("TextGood");
-                    TbUpdateStatus.Text = Loc.Format("AboutUpdateFound", info.LatestTag);
-                    BtnUpdate.Visibility = Visibility.Visible;
+                    TbUpdateStatus.Text = Loc.Format("AboutUpdateFoundAuto", info.LatestTag);
+                    UpdateRequested?.Invoke(info);
                 }
                 else
                 {
@@ -75,13 +115,6 @@ namespace NetworkSwitcherWidget
             {
                 BtnCheck.IsEnabled = true;
             }
-        }
-
-        private void Update_Click(object sender, RoutedEventArgs e)
-        {
-            if (_available is null) return;
-            UpdateRequested = _available;
-            DialogResult = true;
         }
 
         private void WhatsNew_Click(object sender, RoutedEventArgs e)

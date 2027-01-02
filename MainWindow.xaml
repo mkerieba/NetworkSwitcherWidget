@@ -111,35 +111,36 @@
                                     Click="Refresh_Click"/>
                             <Button x:Name="BtnAbout" Style="{StaticResource IconButton}" Content="ⓘ" ToolTip="About"
                                     Margin="4,0,0,0" Click="About_Click"/>
-                            <Button x:Name="BtnSettings" Style="{StaticResource IconButton}" Content="⚙" ToolTip="Gateway settings"
-                                    Margin="4,0,0,0" Click="Settings_Click"/>
                             <Button x:Name="BtnClose" Style="{StaticResource IconButton}" Content="✕" ToolTip="Close"
                                     Margin="4,0,0,0" Click="Close_Click"/>
                         </StackPanel>
                     </Grid>
                 </Border>
 
-                <!-- Update notification -->
+                <!-- Update notification: automatic download with a completion line -->
                 <Border x:Name="UpdateBanner" Grid.Row="1" Visibility="Collapsed"
-                        Background="#FF1E2A3D" BorderBrush="{StaticResource AccentDim}" BorderThickness="0,0,0,1"
-                        Padding="12,7">
+                        Background="#FF1E2A3D" BorderBrush="{StaticResource AccentDim}" BorderThickness="0,0,0,1">
                     <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="⬆" Foreground="{StaticResource Accent}"
-                                   FontFamily="Segoe UI" FontSize="13" FontWeight="Bold" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="TbUpdateText" Grid.Column="1" Margin="8,0,8,0"
-                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                   Foreground="{StaticResource TextPrimary}" FontFamily="Segoe UI"
-                                   FontSize="11.5" FontWeight="SemiBold"/>
-                        <Button x:Name="BtnUpdateNow" Grid.Column="2" Style="{StaticResource SmallBtn}"
-                                Content="Update" Click="UpdateNow_Click" Margin="0,0,2,0"/>
-                        <Button x:Name="BtnUpdateLater" Grid.Column="3" Style="{StaticResource IconButton}"
-                                Content="✕" FontSize="10" Click="UpdateLater_Click"/>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="12,7,12,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="⬆" Foreground="{StaticResource Accent}"
+                                       FontFamily="Segoe UI" FontSize="13" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TbUpdateText" Grid.Column="1" Margin="8,0,0,0"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       Foreground="{StaticResource TextPrimary}" FontFamily="Segoe UI"
+                                       FontSize="11.5" FontWeight="SemiBold"/>
+                        </Grid>
+                        <Border Grid.Row="1" Height="3" Background="#FF2A2F3D" FlowDirection="LeftToRight">
+                            <Border x:Name="UpdateProgressFill" HorizontalAlignment="Left" Width="0"
+                                    Background="{StaticResource Accent}"/>
+                        </Border>
                     </Grid>
                 </Border>
 
@@ -196,8 +197,8 @@
                                            TextTrimming="CharacterEllipsis"/>
                                 <StackPanel x:Name="IspRow" Orientation="Horizontal" Margin="0,2,0,0"
                                             Visibility="Collapsed">
-                                    <Image x:Name="ImgIspLogo" Height="16" MaxWidth="72" Stretch="Uniform"
-                                           VerticalAlignment="Center" Margin="0,0,6,0"
+                                    <Image x:Name="ImgIspLogo" Height="28" MaxWidth="112" Stretch="Uniform"
+                                           VerticalAlignment="Center" Margin="0,0,7,0"
                                            RenderOptions.BitmapScalingMode="HighQuality"/>
                                     <TextBlock x:Name="TbIsp" Foreground="{StaticResource TextMuted}"
                                                FontFamily="Segoe UI" FontSize="10.5" VerticalAlignment="Center"

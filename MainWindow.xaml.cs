@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -51,7 +52,12 @@ namespace NetworkSwitcherWidget
         private UpdateInfo? _availableUpdate;
         private bool _updateCheckBusy;
         private bool _updating;
+        private int _updateProgress;
         private string _dismissedUpdateTag = "";
+        private string _updateDownloadPath = "";
+        private string _updateReadyShownFor = "";
+        private readonly Queue<NewProfileDetectedEventArgs> _profileNameQueue = new();
+        private bool _profileNameDialogOpen;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct POINT
@@ -81,16 +87,25 @@ namespace NetworkSwitcherWidget
             _devicesPanel.ApplyLanguage();
             _devicesPanel.EditRequested += OnDeviceEditRequested;
             _devicesPanel.SnmpRequested += OnDeviceSnmpRequested;
+            _devicesPanel.SwitchRequested += OnDeviceSwitchRequested;
             _devicesPanel.ResetRequested += OnDeviceResetRequested;
             _deviceScanner = new NetworkDeviceScanner();
             _deviceScanner.ScanStarted += OnDeviceScanStarted;
             _deviceScanner.Updated += OnDevicesUpdated;
+            _deviceScanner.ProfileChanged += OnProfileChanged;
+            _deviceScanner.NewProfileDetected += OnNewProfileDetected;
             _deviceScanner.Start();
+            var initialProfile = _deviceScanner.CurrentProfile;
+            if (initialProfile is not null)
+                _devicesPanel.SetProfileName(initialProfile.Name, BuildGatewayLabel(initialProfile));
 
             ApplyLanguage();
             RefreshStatus(Loc.Get("StatusReady"), true);
             RebuildGatewayCombo();
+            _devicesPanel.SetGateways(_config.Gateways.Select(g => g.Ip));
             RefreshAdapterList();
+
+            UpdateBanner.SizeChanged += (_, _) => SetUpdateProgress(_updateProgress);
 
             _monitor.SnapshotUpdated += OnSnapshot;
             _monitor.Start();
@@ -148,7 +163,6 @@ namespace NetworkSwitcherWidget
             TbCredit.Text = Loc.Get("Credit");
             BtnRefresh.ToolTip = Loc.Get("TooltipRefresh");
             BtnAbout.ToolTip = Loc.Get("TooltipAbout");
-            BtnSettings.ToolTip = Loc.Get("TooltipSettings");
             BtnClose.ToolTip = Loc.Get("TooltipClose");
             ActivityHandle.ToolTip = Loc.Get("TooltipActivity");
             TbActivityGlyph.Text = Loc.IsRtl ? "›" : "‹";
@@ -159,10 +173,7 @@ namespace NetworkSwitcherWidget
             DeviceHandle.CornerRadius = Loc.IsRtl
                 ? new CornerRadius(0, 9, 9, 0)
                 : new CornerRadius(9, 0, 0, 9);
-            BtnUpdateNow.Content = Loc.Get("UpdateNow");
-            BtnUpdateLater.ToolTip = Loc.Get("UpdateLater");
-            if (_availableUpdate is not null)
-                TbUpdateText.Text = Loc.Format("UpdateAvailable", _availableUpdate.LatestTag);
+            RenderUpdateBannerText();
             FlowDirection = Loc.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
             _panel.ApplyLanguage();
             _devicesPanel.ApplyLanguage();
@@ -188,10 +199,10 @@ namespace NetworkSwitcherWidget
                 if (string.Equals(info.LatestTag, _dismissedUpdateTag,
                         StringComparison.OrdinalIgnoreCase))
                     return;
-
-                _availableUpdate = info;
-                TbUpdateText.Text = Loc.Format("UpdateAvailable", info.LatestTag);
-                UpdateBanner.Visibility = Visibility.Visible;
+                if (string.Equals(info.LatestTag, _updateReadyShownFor,
+                        StringComparison.OrdinalIgnoreCase))
+                    return;
+                BeginUpdateFlow(info);
             }
             catch
             {
@@ -203,40 +214,54 @@ namespace NetworkSwitcherWidget
             }
         }
 
-        private void UpdateNow_Click(object sender, RoutedEventArgs e)
+        /// <summary>
+        /// Shows the update notification and starts downloading the installer
+        /// automatically; the banner shows a completion line while downloading.
+        /// </summary>
+        private void BeginUpdateFlow(UpdateInfo info)
         {
-            if (_availableUpdate is not null)
-                _ = StartUpdateAsync(_availableUpdate);
+            if (info is null || _updating) return;
+            if (string.Equals(info.LatestTag, _dismissedUpdateTag, StringComparison.OrdinalIgnoreCase))
+                return;
+            _availableUpdate = info;
+            _updateDownloadPath = "";
+            _updateProgress = 0;
+            UpdateBanner.Visibility = Visibility.Visible;
+            SetUpdateProgress(0);
+            RenderUpdateBannerText();
+            if (string.IsNullOrWhiteSpace(info.DownloadUrl))
+                return; // nothing to download: keep the notification only
+            _ = DownloadUpdateAsync(info);
+        }
+
+        private void SetUpdateProgress(int percent)
+        {
+            _updateProgress = Math.Max(0, Math.Min(100, percent));
+            double full = UpdateBanner.ActualWidth;
+            if (full <= 0) full = Width;
+            UpdateProgressFill.Width = Math.Max(0, full * _updateProgress / 100.0);
+        }
+
+        private void RenderUpdateBannerText()
+        {
+            if (_availableUpdate is null) return;
+            if (_updating)
+                TbUpdateText.Text = Loc.Format("UpdateDownloading", _updateProgress);
+            else if (!string.IsNullOrEmpty(_updateDownloadPath))
+                TbUpdateText.Text = Loc.Format("UpdateReady", _availableUpdate.LatestTag);
+            else
+                TbUpdateText.Text = Loc.Format("UpdateAvailable", _availableUpdate.LatestTag);
         }
 
         /// <summary>
-        /// Downloads the release installer, starts it silently and closes this
-        /// instance so the installer can replace the executable. The installer
-        /// relaunches the new build when it finishes (see installer.iss).
+        /// Downloads the release installer in the background, then asks the user
+        /// (with a 10-second auto-accept countdown) to restart the widget. When
+        /// accepted the installer runs silently and relaunches the new build.
         /// </summary>
-        private async Task StartUpdateAsync(UpdateInfo info)
+        private async Task DownloadUpdateAsync(UpdateInfo info)
         {
             if (_updating) return;
-
-            // No installer asset attached to the release: open the release page.
-            if (string.IsNullOrEmpty(info.DownloadUrl))
-            {
-                try
-                {
-                    Process.Start(new ProcessStartInfo(info.ReleaseUrl) { UseShellExecute = true });
-                }
-                catch
-                {
-                    RefreshStatus(Loc.Get("UpdateLaunchFailed"), false);
-                }
-                return;
-            }
-
-            _availableUpdate = info;
             _updating = true;
-            BtnUpdateNow.IsEnabled = false;
-            BtnUpdateLater.IsEnabled = false;
-
             try
             {
                 string folder = Path.Combine(Path.GetTempPath(), "NetworkSwitcherWidget", "Update");
@@ -254,15 +279,64 @@ namespace NetworkSwitcherWidget
                     : Path.GetFileName(info.AssetName);
                 string target = Path.Combine(folder, fileName);
 
-                RefreshStatus(Loc.Get("UpdateDownloadingGeneric"), true);
+                SetUpdateProgress(0);
+                RenderUpdateBannerText();
                 var progress = new Progress<int>(percent =>
-                    RefreshStatus(Loc.Format("UpdateDownloading", percent), true));
+                {
+                    SetUpdateProgress(percent);
+                    RenderUpdateBannerText();
+                });
                 await UpdateService.DownloadAsync(info.DownloadUrl, target, progress);
 
+                SetUpdateProgress(100);
+                _updateDownloadPath = target;
+                _updateReadyShownFor = info.LatestTag;
+                _updating = false;
+                RenderUpdateBannerText();
+
+                _modalDialogOpen = true;
+                bool accepted;
+                try
+                {
+                    var dlg = new UpdateReadyDialog(info.LatestTag) { Owner = this };
+                    accepted = dlg.ShowDialog() == true;
+                }
+                finally
+                {
+                    _modalDialogOpen = false;
+                    _lastDevicesHoverUtc = DateTime.UtcNow;
+                }
+
+                if (accepted)
+                {
+                    await LaunchInstallerAsync(target);
+                }
+                else
+                {
+                    _dismissedUpdateTag = info.LatestTag;
+                    UpdateBanner.Visibility = Visibility.Collapsed;
+                    RefreshStatus(Loc.Get("UpdatePostponed"), true);
+                }
+            }
+            catch
+            {
+                _updating = false;
+                _updateDownloadPath = "";
+                _updateReadyShownFor = "";
+                SetUpdateProgress(0);
+                TbUpdateText.Text = Loc.Get("UpdateDownloadFailed");
+                RefreshStatus(Loc.Get("UpdateDownloadFailed"), false);
+            }
+        }
+
+        private async Task LaunchInstallerAsync(string installerPath)
+        {
+            try
+            {
                 RefreshStatus(Loc.Get("UpdateStarting"), true);
                 Process.Start(new ProcessStartInfo
                 {
-                    FileName = target,
+                    FileName = installerPath,
                     // AUTOLAUNCH tells the installer to start the upgraded widget
                     // itself (elevated, without a UAC prompt) after installing.
                     Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /AUTOLAUNCH=1",
@@ -277,10 +351,7 @@ namespace NetworkSwitcherWidget
             }
             catch (Exception ex)
             {
-                RefreshStatus(Loc.Get("UpdateDownloadFailed"), false);
-                BtnUpdateNow.IsEnabled = true;
-                BtnUpdateLater.IsEnabled = true;
-                _updating = false;
+                RefreshStatus(Loc.Get("UpdateLaunchFailed"), false);
                 MessageBox.Show(this, ex.Message, Loc.Get("Title"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
@@ -289,16 +360,12 @@ namespace NetworkSwitcherWidget
         private void About_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new AboutDialog { Owner = this };
+            dlg.UpdateRequested += info => BeginUpdateFlow(info);
             dlg.ShowDialog();
-            if (dlg.UpdateRequested is not null)
-                _ = StartUpdateAsync(dlg.UpdateRequested);
-        }
-
-        private void UpdateLater_Click(object sender, RoutedEventArgs e)
-        {
-            _dismissedUpdateTag = _availableUpdate?.LatestTag ?? "";
-            UpdateBanner.Visibility = Visibility.Collapsed;
-            RefreshStatus(Loc.Get("UpdatePostponed"), true);
+            _config = ConfigStore.Load();
+            ApplyLanguage();
+            RebuildGatewayCombo();
+            RefreshNow();
         }
 
         private void RenderPublicIp()
@@ -672,21 +739,6 @@ namespace NetworkSwitcherWidget
             }
         }
 
-        private void Settings_Click(object sender, RoutedEventArgs e)
-        {
-            var dlg = new SettingsDialog(_config) { Owner = this };
-            dlg.ShowDialog();
-
-            _config = ConfigStore.Load();
-            ApplyLanguage();
-            RebuildGatewayCombo();
-            RefreshNow();
-            if (dlg.Saved)
-            {
-                RefreshStatus(Loc.Format("StatusSettingsSaved", _config.Gateways.Count), true);
-            }
-        }
-
         private void Refresh_Click(object sender, RoutedEventArgs e)
         {
             RefreshNow();
@@ -985,6 +1037,85 @@ namespace NetworkSwitcherWidget
             }));
         }
 
+        private void OnProfileChanged(NetworkProfileInfo profile)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _history.SetProfile(profile.Id);
+                _panel.ResetTotal();
+                _devicesPanel.SetProfileName(profile.Name, BuildGatewayLabel(profile));
+                if (!string.IsNullOrWhiteSpace(profile.Name))
+                    RefreshStatus(Loc.Format("StatusProfileActive", profile.Name), true);
+            }));
+        }
+
+        private static string BuildGatewayLabel(NetworkProfileInfo p)
+        {
+            string gw = !string.IsNullOrEmpty(p.GatewayName) ? p.GatewayName
+                : (!string.IsNullOrEmpty(p.GatewayIp) ? p.GatewayIp : p.GatewayMac);
+            string id = !string.IsNullOrEmpty(p.GatewayMac) ? p.GatewayMac : p.GatewayFingerprint;
+            return string.IsNullOrEmpty(id) ? gw : $"{gw} · {id}";
+        }
+
+        private void OnNewProfileDetected(NewProfileDetectedEventArgs args)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _profileNameQueue.Enqueue(args);
+                if (!_profileNameDialogOpen) ShowNextProfileNamePrompt();
+            }));
+        }
+
+        private void ShowNextProfileNamePrompt()
+        {
+            if (_profileNameQueue.Count == 0)
+            {
+                _profileNameDialogOpen = false;
+                return;
+            }
+            _profileNameDialogOpen = true;
+            var args = _profileNameQueue.Dequeue();
+            string name = args.SuggestedName;
+            _modalDialogOpen = true;
+            try
+            {
+                var dlg = new NetworkNameDialog(args.Profile, args.SuggestedName) { Owner = this };
+                dlg.ShowDialog();
+                if (!string.IsNullOrWhiteSpace(dlg.ResultName)) name = dlg.ResultName;
+                if (string.IsNullOrWhiteSpace(name)) name = Loc.Get("ProfileNameDefault");
+                _deviceScanner.SetProfileName(args.Profile.Id, name);
+            }
+            finally
+            {
+                _modalDialogOpen = false;
+                _lastDevicesHoverUtc = DateTime.UtcNow;
+            }
+            ShowNextProfileNamePrompt();
+        }
+
+        private void OnDeviceSwitchRequested(NetworkDeviceInfo device)
+        {
+            if (!IPAddress.TryParse(device.Ip, out _)) return;
+            _config = ConfigStore.Load();
+            var existing = _config.Gateways.FirstOrDefault(g =>
+                string.Equals(g.Ip, device.Ip, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                _config.Gateways.Remove(existing);
+                RefreshStatus(Loc.Format("StatusGatewayRemoved", device.DisplayName), true);
+            }
+            else
+            {
+                string name = string.IsNullOrWhiteSpace(device.DisplayName) ? device.Ip : device.DisplayName;
+                _config.Gateways.Add(new GatewayEntry { Name = name, Ip = device.Ip });
+                RefreshStatus(Loc.Format("StatusGatewayAdded", name), true);
+            }
+            ConfigStore.Save(_config);
+            RebuildGatewayCombo();
+            _devicesPanel.SetGateways(_config.Gateways.Select(g => g.Ip));
+            RefreshNow();
+        }
+
         private void OnDeviceEditRequested(NetworkDeviceInfo device)
         {
             _modalDialogOpen = true;
@@ -1016,7 +1147,10 @@ namespace NetworkSwitcherWidget
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
                 if (result == MessageBoxResult.Yes)
+                {
                     _deviceScanner.ResetCurrentNetwork();
+                    _devicesPanel.SetProfileName("", "");
+                }
             }
             finally
             {
@@ -1146,9 +1280,12 @@ namespace NetworkSwitcherWidget
             _processMonitor.Dispose();
             _deviceScanner.ScanStarted -= OnDeviceScanStarted;
             _deviceScanner.Updated -= OnDevicesUpdated;
+            _deviceScanner.ProfileChanged -= OnProfileChanged;
+            _deviceScanner.NewProfileDetected -= OnNewProfileDetected;
             _deviceScanner.Dispose();
             _devicesPanel.EditRequested -= OnDeviceEditRequested;
             _devicesPanel.SnmpRequested -= OnDeviceSnmpRequested;
+            _devicesPanel.SwitchRequested -= OnDeviceSwitchRequested;
             _devicesPanel.ResetRequested -= OnDeviceResetRequested;
             try { _panel.Close(); } catch { }
             try { _devicesPanel.Close(); } catch { }

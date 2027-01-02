@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:NetworkSwitcherWidget"
         Title="Network Devices"
-        Width="552" Height="612"
+        Width="620" Height="640"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -75,10 +75,16 @@
                                    VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <TextBlock x:Name="TbDevTitle" Text="NETWORK DEVICES" FontFamily="Segoe UI"
                                    FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"/>
+                        <Border x:Name="ProfileChip" CornerRadius="8" Background="{StaticResource AccentDim}"
+                                Padding="7,2" Margin="9,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="TbProfileName" FontFamily="Segoe UI" FontSize="10"
+                                       FontWeight="SemiBold" Foreground="{StaticResource Accent}"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="160"/>
+                        </Border>
                     </StackPanel>
                     <TextBlock x:Name="TbDevStatus" Grid.Column="1" VerticalAlignment="Center"
                                FontFamily="Segoe UI" FontSize="10" Foreground="{StaticResource TextMuted}"
-                               TextTrimming="CharacterEllipsis" MaxWidth="300"/>
+                               TextTrimming="CharacterEllipsis" MaxWidth="170"/>
                 </Grid>
 
                 <!-- Column headers -->
@@ -87,6 +93,7 @@
                         <ColumnDefinition Width="16"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="106"/>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>

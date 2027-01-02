@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -10,14 +11,19 @@ using System.Windows.Shapes;
 namespace NetworkSwitcherWidget
 {
     /// <summary>
-    /// Slide-out panel listing the devices discovered on the local network.
-    /// Green light = device is currently visible on the network (off when absent);
-    /// MAC address and type are shown under the device name; each row has Edit
-    /// and SNMP (enabled only when SNMP readings exist) buttons.
+    /// Slide-out panel listing the devices of the currently connected network
+    /// profile. Green light = device is visible now (off when absent); the PC
+    /// running the widget is highlighted as "(You)" and the gateway as
+    /// "(Your Gateway)"; devices that also exist in other saved networks show
+    /// those profile names; each row has Switch (add to the gateway list),
+    /// Edit and SNMP (enabled only when SNMP readings exist) buttons.
     /// </summary>
     public partial class DevicesPanelWindow : Window
     {
         private IReadOnlyList<NetworkDeviceInfo> _devices = Array.Empty<NetworkDeviceInfo>();
+        private readonly HashSet<string> _gatewayIps = new(StringComparer.OrdinalIgnoreCase);
+        private string _profileName = "";
+        private string _gatewayLabel = "";
         private bool _scanning;
 
         public bool IsShown { get; private set; }
@@ -25,7 +31,11 @@ namespace NetworkSwitcherWidget
 
         public event Action<NetworkDeviceInfo>? EditRequested;
         public event Action<NetworkDeviceInfo>? SnmpRequested;
+        public event Action<NetworkDeviceInfo>? SwitchRequested;
         public event Action? ResetRequested;
+
+        private static readonly Color SelfColor = Color.FromRgb(0x38, 0xBD, 0xF8);
+        private static readonly Color GatewayColor = Color.FromRgb(0xF5, 0x9E, 0x0B);
 
         public DevicesPanelWindow()
         {
@@ -44,11 +54,36 @@ namespace NetworkSwitcherWidget
             BtnReset.Content = Loc.Get("DevReset");
             BtnReset.ToolTip = Loc.Get("DevResetTip");
             TbDevEmpty.Text = Loc.Get("DevEmpty");
+            UpdateProfileText();
             UpdateStatusText();
             Render();
         }
 
-        private void Reset_Click(object sender, RoutedEventArgs e) => ResetRequested?.Invoke();
+        /// <summary>Sets the name of the currently connected network profile.</summary>
+        public void SetProfileName(string name, string gatewayLabel = "")
+        {
+            _profileName = name ?? "";
+            _gatewayLabel = gatewayLabel ?? "";
+            UpdateProfileText();
+        }
+
+        /// <summary>Sets which device IPs are currently in the widget's gateway list.</summary>
+        public void SetGateways(IEnumerable<string> ips)
+        {
+            _gatewayIps.Clear();
+            foreach (string ip in ips ?? Array.Empty<string>())
+                if (!string.IsNullOrWhiteSpace(ip)) _gatewayIps.Add(ip.Trim());
+            Render();
+        }
+
+        private void UpdateProfileText()
+        {
+            string label = string.IsNullOrWhiteSpace(_profileName) ? Loc.Get("DevProfileUnnamed") : _profileName;
+            TbProfileName.Text = label;
+            ProfileChip.ToolTip = string.IsNullOrWhiteSpace(_gatewayLabel)
+                ? label
+                : Loc.Format("DevProfileTip", label, _gatewayLabel);
+        }
 
         public void SetScanning(bool scanning)
         {
@@ -89,20 +124,31 @@ namespace NetworkSwitcherWidget
 
         private UIElement BuildRow(NetworkDeviceInfo d)
         {
+            bool self = d.IsSelf;
+            bool gateway = d.IsGateway;
+
+            Color rowColor = self ? Color.FromRgb(0x15, 0x2B, 0x40)
+                : gateway ? Color.FromRgb(0x2C, 0x24, 0x14)
+                : d.IsOnline ? Color.FromRgb(0x1F, 0x22, 0x2C)
+                : Color.FromRgb(0x19, 0x1C, 0x24);
+
             var row = new Border
             {
-                Background = new SolidColorBrush(d.IsOnline
-                    ? Color.FromRgb(0x1F, 0x22, 0x2C)
-                    : Color.FromRgb(0x19, 0x1C, 0x24)),
+                Background = new SolidColorBrush(rowColor),
                 CornerRadius = new CornerRadius(7),
                 Padding = new Thickness(8, 5, 6, 5),
                 Margin = new Thickness(0, 0, 0, 3)
             };
+            if (self || gateway)
+                row.BorderBrush = new SolidColorBrush(self ? SelfColor : GatewayColor);
+            if (self || gateway)
+                row.BorderThickness = new Thickness(0, 0, 0, 1);
 
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(106) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -125,20 +171,42 @@ namespace NetworkSwitcherWidget
                 ? d.DisplayName
                 : Loc.Get("DevUnknownName");
 
+            var nameColor = self ? SelfColor
+                : gateway ? GatewayColor
+                : d.IsOnline ? Color.FromRgb(0xE8, 0xEC, 0xF4)
+                : Color.FromRgb(0x8B, 0x93, 0xA7);
+
             var info = new StackPanel
             {
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 6, 0)
             };
-            info.Children.Add(new TextBlock
+
+            var nameRow = new StackPanel { Orientation = Orientation.Horizontal };
+            nameRow.Children.Add(new TextBlock
             {
                 Text = displayName,
                 FontFamily = new FontFamily("Segoe UI"),
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = (Brush)FindResource(d.IsOnline ? "TextPrimary" : "TextMuted"),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                Foreground = new SolidColorBrush(nameColor),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 175
             });
+            if (self || gateway)
+            {
+                nameRow.Children.Add(new TextBlock
+                {
+                    Text = Loc.Get(self ? "DevBadgeYou" : "DevBadgeGateway"),
+                    FontFamily = new FontFamily("Segoe UI"),
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(self ? SelfColor : GatewayColor),
+                    Margin = new Thickness(6, 1, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            info.Children.Add(nameRow);
 
             string macText = IsRealMac(d.Mac) ? d.Mac : "—";
             info.Children.Add(new TextBlock
@@ -150,6 +218,23 @@ namespace NetworkSwitcherWidget
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 1, 0, 0)
             });
+
+            if (d.OtherProfiles is { Count: > 0 })
+            {
+                var also = new TextBlock
+                {
+                    Text = Loc.Format("DevAlsoIn", string.Join(" · ", d.OtherProfiles)),
+                    FontFamily = new FontFamily("Segoe UI"),
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = (Brush)FindResource("Accent"),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 1, 0, 0),
+                    ToolTip = Loc.Get("DevAlsoInTip")
+                };
+                info.Children.Add(also);
+            }
+
             Grid.SetColumn(info, 1);
             grid.Children.Add(info);
 
@@ -165,6 +250,29 @@ namespace NetworkSwitcherWidget
             Grid.SetColumn(ipText, 2);
             grid.Children.Add(ipText);
 
+            bool hasIp = IPAddress.TryParse(d.Ip, out _);
+            bool inGateways = hasIp && _gatewayIps.Contains(d.Ip);
+            var switchButton = new Button
+            {
+                Content = Loc.Get("DevSwitch"),
+                Style = (Style)FindResource("PanelBtn"),
+                FontSize = 9.5,
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(0, 0, 4, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsEnabled = hasIp,
+                ToolTip = Loc.Get(inGateways ? "DevSwitchRemoveTip" : "DevSwitchAddTip")
+            };
+            if (inGateways)
+            {
+                switchButton.Background = (Brush)FindResource("Accent");
+                switchButton.Foreground = Brushes.White;
+                switchButton.BorderBrush = (Brush)FindResource("Accent");
+            }
+            switchButton.Click += (_, _) => SwitchRequested?.Invoke(d);
+            Grid.SetColumn(switchButton, 3);
+            grid.Children.Add(switchButton);
+
             var editButton = new Button
             {
                 Content = Loc.Get("DevEdit"),
@@ -176,7 +284,7 @@ namespace NetworkSwitcherWidget
                 ToolTip = Loc.Get("DevEditTip")
             };
             editButton.Click += (_, _) => EditRequested?.Invoke(d);
-            Grid.SetColumn(editButton, 3);
+            Grid.SetColumn(editButton, 4);
             grid.Children.Add(editButton);
 
             var snmpButton = new Button
@@ -190,16 +298,20 @@ namespace NetworkSwitcherWidget
                 ToolTip = Loc.Get(d.HasSnmpData ? "DevSnmpTip" : "DevSnmpNoData")
             };
             snmpButton.Click += (_, _) => SnmpRequested?.Invoke(d);
-            Grid.SetColumn(snmpButton, 4);
+            Grid.SetColumn(snmpButton, 5);
             grid.Children.Add(snmpButton);
 
             row.Child = grid;
 
             var lines = new List<string> { displayName };
+            if (self) lines.Add(Loc.Get("DevBadgeYou"));
+            if (gateway) lines.Add(Loc.Get("DevBadgeGateway"));
             if (!string.IsNullOrEmpty(d.Vendor)) lines.Add(d.Vendor);
             lines.Add($"IP: {d.Ip}");
             lines.Add($"MAC: {macText}");
             lines.Add(Loc.Get(d.IsOnline ? "DevLightOnline" : "DevLightOffline"));
+            if (d.OtherProfiles is { Count: > 0 })
+                lines.Add(Loc.Format("DevAlsoIn", string.Join(" · ", d.OtherProfiles)));
             row.ToolTip = string.Join("\n", lines);
             return row;
         }
@@ -221,6 +333,8 @@ namespace NetworkSwitcherWidget
             DeviceKind.NetworkPrinter => Loc.Get("DevTypePrinter"),
             _ => Loc.Get("DevTypeOther")
         };
+
+        private void Reset_Click(object sender, RoutedEventArgs e) => ResetRequested?.Invoke();
 
         // ---------- sliding animation ----------
 

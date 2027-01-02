@@ -47,20 +47,43 @@ namespace NetworkSwitcherWidget
         public string Vendor { get; init; } = "";
         public SnmpSettings Snmp { get; init; } = new();
         public bool HasSnmpData { get; init; }
+        /// <summary>Names of the other saved network profiles where this same device (MAC) also exists.</summary>
+        public IReadOnlyList<string> OtherProfiles { get; init; } = Array.Empty<string>();
+    }
+
+    /// <summary>Summary of a saved network profile.</summary>
+    public sealed class NetworkProfileInfo
+    {
+        public string Id { get; init; } = "";
+        public string Name { get; init; } = "";
+        public string GatewayMac { get; init; } = "";
+        public string GatewayFingerprint { get; init; } = "";
+        public string GatewayIp { get; init; } = "";
+        public string GatewayName { get; init; } = "";
+        public string Subnet { get; init; } = "";
+        public int DeviceCount { get; init; }
+    }
+
+    public sealed class NewProfileDetectedEventArgs : EventArgs
+    {
+        public NetworkProfileInfo Profile { get; init; } = new();
+        public string SuggestedName { get; init; } = "";
     }
 
     /// <summary>
     /// Automatically discovers devices on the local subnet and keeps a
-    /// persistent registry split per network (network = gateway MAC address):
-    ///   - ARP/ping sweep for every address in the active interface's subnet
-    ///   - names from NetBIOS (NBSTAT), mDNS reverse queries and reverse DNS
+    /// persistent registry split into a profile per network. A network profile
+    /// is identified by the gateway (the router the PC uses to reach the
+    /// internet), through its MAC address or — when the MAC cannot be read —
+    /// a fingerprint built from its HTTP/TLS/name signals:
+    ///   - ARP/ping sweep for the active internet interface's subnet
+    ///   - names from NetBIOS (NBSTAT), mDNS/LLMNR and reverse DNS
     ///   - vendor from the MAC OUI (cached, looked up online when needed)
     ///   - device type from hostname, open ports, vendor and ping TTL
-    ///   - connecting to a new gateway creates a new network record; returning
-    ///     to a known gateway recalls only that network's devices
+    ///   - a new gateway creates a new profile (named by the user); returning
+    ///     to a known gateway recalls only that profile's devices
     ///   - each device is either online (green light) or offline, never both;
-    ///     the widget's own PC is kept as a single entry per network even when
-    ///     it has several adapters.
+    ///     the widget's own PC is kept as a single entry per profile.
     /// </summary>
     public sealed class NetworkDeviceScanner : IDisposable
     {
@@ -69,21 +92,28 @@ namespace NetworkSwitcherWidget
         private readonly CancellationTokenSource _cts = new();
         private readonly SemaphoreSlim _scanSignal = new(0, int.MaxValue);
         private readonly object _lock = new();
-        // Registry is split per network, keyed by the gateway's MAC address (or a
-        // gateway-IP / subnet fallback when no gateway MAC is available).
-        private readonly Dictionary<string, NetworkRecord> _networks = new(StringComparer.OrdinalIgnoreCase);
-        private string _currentNetworkKey = "";
+        // Registry split into profiles keyed by "mac:<gateway MAC>" or "fp:<fingerprint>".
+        private readonly Dictionary<string, ProfileRecord> _profiles = new(StringComparer.OrdinalIgnoreCase);
+        private string _currentProfileId = "";
         private List<DeviceRecord>? _legacyDevices;
+        private readonly HashSet<string> _namePromptedIds = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _resetSuggestions = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> _vendorCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _lastOnlineMacs = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTime> _lastSnmpPoll = new(StringComparer.OrdinalIgnoreCase);
+        private string _lastNotifiedProfileId = "";
         private readonly SnmpService _snmp;
+        private string _snmpProfileId = "";
         private bool _started;
         private volatile bool _disposed;
         private DateTime _vendorBlockedUntilUtc = DateTime.MinValue;
 
         public event Action<IReadOnlyList<NetworkDeviceInfo>>? Updated;
         public event Action? ScanStarted;
+        /// <summary>Raised when the active network profile changes (different gateway) or gets (re)named.</summary>
+        public event Action<NetworkProfileInfo>? ProfileChanged;
+        /// <summary>Raised when a previously unknown gateway is detected and needs a profile name.</summary>
+        public event Action<NewProfileDetectedEventArgs>? NewProfileDetected;
 
         private static readonly HttpClient VendorHttp = new() { Timeout = TimeSpan.FromSeconds(2) };
 
@@ -109,7 +139,22 @@ namespace NetworkSwitcherWidget
             public SnmpSettings Snmp { get; set; } = new();
         }
 
-        /// <summary>A discovered network: identified by its gateway, holding the devices seen on it.</summary>
+        /// <summary>A saved network profile: the gateway identity, user-given network name and its devices.</summary>
+        private sealed class ProfileRecord
+        {
+            public string Id { get; set; } = "";
+            public string Name { get; set; } = "";
+            public string GatewayMac { get; set; } = "";
+            public string GatewayFingerprint { get; set; } = "";
+            public string GatewayIp { get; set; } = "";
+            public string GatewayName { get; set; } = "";
+            public string Subnet { get; set; } = "";
+            public long FirstSeenUnix { get; set; }
+            public long LastSeenUnix { get; set; }
+            public List<DeviceRecord> Devices { get; set; } = new();
+        }
+
+        /// <summary>Registry v2 network entry — read for migration only, never written.</summary>
         private sealed class NetworkRecord
         {
             public string Key { get; set; } = "";
@@ -124,9 +169,16 @@ namespace NetworkSwitcherWidget
 
         private sealed class RegistryFile
         {
-            public int Version { get; set; } = 2;
-            public string CurrentNetworkKey { get; set; } = "";
-            public List<NetworkRecord> Networks { get; set; } = new();
+            public int Version { get; set; } = 3;
+            public string CurrentProfileId { get; set; } = "";
+            public List<ProfileRecord> Profiles { get; set; } = new();
+
+            /// <summary>Legacy (v2) networks — read for migration only, never written.</summary>
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public string? CurrentNetworkKey { get; set; }
+
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<NetworkRecord>? Networks { get; set; }
 
             /// <summary>Legacy (v1) flat registry — read for migration only, never written.</summary>
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -162,7 +214,7 @@ namespace NetworkSwitcherWidget
             if (string.IsNullOrEmpty(mac)) return;
             lock (_lock)
             {
-                var rec = FindDevice(GetNetwork(_currentNetworkKey), mac);
+                var rec = FindDevice(GetProfile(_currentProfileId), mac);
                 if (rec is null) return;
                 rec.CustomName = (customName ?? "").Trim();
                 rec.KindOverride = kindOverride;
@@ -174,20 +226,84 @@ namespace NetworkSwitcherWidget
             RequestScan();
         }
 
+        /// <summary>Saved network profiles (for the devices panel / profile pickers).</summary>
+        public IReadOnlyList<NetworkProfileInfo> GetProfiles()
+        {
+            lock (_lock)
+            {
+                return _profiles.Values
+                    .OrderByDescending(p => p.LastSeenUnix)
+                    .Select(ToProfileInfo)
+                    .ToList();
+            }
+        }
+
+        public NetworkProfileInfo? CurrentProfile
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    var profile = GetProfile(_currentProfileId);
+                    return profile is null ? null : ToProfileInfo(profile);
+                }
+            }
+        }
+
+        /// <summary>Renames a network profile (prompted when a new network is first seen).</summary>
+        public void SetProfileName(string profileId, string name)
+        {
+            if (string.IsNullOrEmpty(profileId)) return;
+            name = (name ?? "").Trim();
+            if (name.Length == 0) return;
+            bool isCurrent = false;
+            NetworkProfileInfo? info = null;
+            lock (_lock)
+            {
+                if (!_profiles.TryGetValue(profileId, out var profile)) return;
+                profile.Name = name;
+                isCurrent = string.Equals(profileId, _currentProfileId, StringComparison.OrdinalIgnoreCase);
+                if (isCurrent) info = ToProfileInfo(profile);
+            }
+            SaveRegistry();
+            if (isCurrent && info is not null)
+            {
+                try { ProfileChanged?.Invoke(info); } catch { }
+            }
+        }
+
+        private static NetworkProfileInfo ToProfileInfo(ProfileRecord p) => new()
+        {
+            Id = p.Id,
+            Name = p.Name,
+            GatewayMac = p.GatewayMac,
+            GatewayFingerprint = p.GatewayFingerprint,
+            GatewayIp = p.GatewayIp,
+            GatewayName = p.GatewayName,
+            Subnet = p.Subnet,
+            DeviceCount = p.Devices.Count
+        };
+
         /// <summary>
-        /// Deletes the saved record of the currently connected network only
-        /// (its devices, custom names/types and SNMP settings) and requests an
-        /// immediate scan so the devices on it are registered again from scratch.
-        /// Other saved networks are not touched.
+        /// Deletes the profile of the currently connected network only (its
+        /// devices, custom names/types, SNMP settings and name) and requests an
+        /// immediate scan so the network is registered again from scratch. Other
+        /// saved profiles are not touched.
         /// </summary>
         public void ResetCurrentNetwork()
         {
             bool removed = false;
             lock (_lock)
             {
-                if (!string.IsNullOrEmpty(_currentNetworkKey) &&
-                    _networks.Remove(_currentNetworkKey))
+                if (!string.IsNullOrEmpty(_currentProfileId) &&
+                    _profiles.TryGetValue(_currentProfileId, out var profile))
                 {
+                    if (!string.IsNullOrEmpty(profile.Name))
+                        _resetSuggestions[profile.Id] = profile.Name;
+                    _profiles.Remove(profile.Id);
+                    _namePromptedIds.Remove(profile.Id);
+                    _lastNotifiedProfileId = "";
+                    _snmpProfileId = ""; // force SNMP profile rebind after the fresh scan
                     removed = true;
                 }
                 if (_legacyDevices is not null)
@@ -436,16 +552,34 @@ namespace NetworkSwitcherWidget
                     var gatewayCandidate = candidates.FirstOrDefault(c => c.IsGateway);
                     if (gatewayCandidate is not null && IsRealMac(NormalizeMac(gatewayCandidate.Mac)))
                         gatewayMac = NormalizeMac(gatewayCandidate.Mac);
-                    string networkKey = IsRealMac(gatewayMac)
-                        ? "gw:" + gatewayMac
-                        : !string.IsNullOrEmpty(gatewayIp)
-                            ? "gwip:" + gatewayIp
-                            : $"net:{FromUInt(localU & maskU)}/{prefix}";
+
                     string subnet = $"{FromUInt(localU & maskU)}/{prefix}";
                     string gatewayName = gatewayCandidate?.Name ?? "";
+                    string gatewayVendor = gatewayCandidate?.Vendor ?? "";
 
-                    await PollSnmpAsync(candidates, networkKey).ConfigureAwait(false);
-                    ApplyScanResults(candidates, networkKey, gatewayIp, gatewayMac, gatewayName, subnet);
+                    // Network profile identity: the gateway's MAC address, or — when the
+                    // MAC cannot be read — a fingerprint built from the gateway itself.
+                    string gatewayFp = "";
+                    if (!IsRealMac(gatewayMac))
+                    {
+                        gatewayFp = await ComputeGatewayFingerprintAsync(
+                            gatewayIp, subnet, gatewayName, _cts.Token).ConfigureAwait(false);
+                    }
+                    if (string.IsNullOrEmpty(gatewayFp) && !IsRealMac(gatewayMac) && !string.IsNullOrEmpty(gatewayIp))
+                        gatewayFp = ShortHash($"ip|{gatewayIp}|{subnet}");
+                    string profileId = IsRealMac(gatewayMac)
+                        ? "mac:" + gatewayMac
+                        : "fp:" + gatewayFp;
+
+                    // Bind the per-profile SNMP history to the current network.
+                    if (!string.Equals(_snmpProfileId, profileId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _snmp.SetProfile(profileId);
+                        _snmpProfileId = profileId;
+                    }
+
+                    await PollSnmpAsync(candidates, profileId).ConfigureAwait(false);
+                    ApplyScanResults(candidates, profileId, gatewayIp, gatewayMac, gatewayFp, gatewayName, gatewayVendor, subnet);
                 }
                 catch (OperationCanceledException) when (_cts.IsCancellationRequested)
                 {
@@ -462,16 +596,16 @@ namespace NetworkSwitcherWidget
 
         // ---------- registry / publishing ----------
 
-        private async Task PollSnmpAsync(List<Candidate> candidates, string networkKey)
+        private async Task PollSnmpAsync(List<Candidate> candidates, string profileId)
         {
             var toPoll = new List<(Candidate C, SnmpSettings Settings)>();
             lock (_lock)
             {
-                var net = GetNetwork(networkKey);
+                var profile = GetProfile(profileId);
                 foreach (var c in candidates)
                 {
                     if (c.IsSelf || string.IsNullOrEmpty(c.Mac)) continue;
-                    var rec = FindDevice(net, c.Mac);
+                    var rec = FindDevice(profile, c.Mac);
                     if (rec?.Snmp is null || !rec.Snmp.Enabled) continue;
                     if (_lastSnmpPoll.TryGetValue(c.Mac, out var last) &&
                         (DateTime.UtcNow - last).TotalSeconds < 10) continue;
@@ -495,19 +629,19 @@ namespace NetworkSwitcherWidget
             await Task.WhenAll(tasks).ConfigureAwait(false);
         }
 
-        private const int MaxNetworks = 64;
+        private const int MaxProfiles = 64;
 
-        private NetworkRecord? GetNetwork(string key)
+        private ProfileRecord? GetProfile(string id)
         {
-            if (string.IsNullOrEmpty(key)) return null;
-            return _networks.TryGetValue(key, out var net) ? net : null;
+            if (string.IsNullOrEmpty(id)) return null;
+            return _profiles.TryGetValue(id, out var profile) ? profile : null;
         }
 
-        private static DeviceRecord? FindDevice(NetworkRecord? net, string mac)
+        private static DeviceRecord? FindDevice(ProfileRecord? profile, string mac)
         {
-            if (net is null || string.IsNullOrEmpty(mac)) return null;
+            if (profile is null || string.IsNullOrEmpty(mac)) return null;
             string key = NormalizeMac(mac);
-            foreach (var rec in net.Devices)
+            foreach (var rec in profile.Devices)
             {
                 if (string.Equals(NormalizeMac(rec.Mac), key, StringComparison.OrdinalIgnoreCase))
                     return rec;
@@ -525,6 +659,64 @@ namespace NetworkSwitcherWidget
             if (candidate.Length == 12 && candidate.All(Uri.IsHexDigit))
                 return string.Join(":", Enumerable.Range(0, 6).Select(i => candidate.Substring(i * 2, 2)));
             return s;
+        }
+
+        private static string ShortHash(string text)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(text ?? ""));
+            return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
+        }
+
+        private static readonly HttpClient FingerprintHttp = new()
+        {
+            Timeout = TimeSpan.FromMilliseconds(900)
+        };
+
+        /// <summary>
+        /// Fallback network identity used when the gateway's MAC address cannot be
+        /// read: a hash of the gateway's observable signals (HTTP response, HTTPS
+        /// certificate, gateway address/subnet and resolved name), so the same
+        /// router is still recognised across connections.
+        /// </summary>
+        private static async Task<string> ComputeGatewayFingerprintAsync(
+            string gatewayIp, string subnet, string gatewayName, CancellationToken ct)
+        {
+            if (string.IsNullOrEmpty(gatewayIp)) return "";
+            var sb = new StringBuilder();
+            sb.Append("gw|").Append(gatewayIp).Append('|').Append(subnet).Append('|');
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, $"http://{gatewayIp}/");
+                using var resp = await FingerprintHttp
+                    .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)
+                    .ConfigureAwait(false);
+                sb.Append((int)resp.StatusCode).Append('|')
+                  .Append(resp.Headers.Server?.ToString() ?? "").Append('|')
+                  .Append(resp.Content.Headers.ContentType?.ToString() ?? "").Append('|');
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { }
+
+            try
+            {
+                using var tcp = new TcpClient();
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(900);
+                await tcp.ConnectAsync(gatewayIp, 443, cts.Token).ConfigureAwait(false);
+                using var ssl = new System.Net.Security.SslStream(
+                    tcp.GetStream(), false, (_, _, _, _) => true);
+                await ssl.AuthenticateAsClientAsync(
+                    new System.Net.Security.SslClientAuthenticationOptions { TargetHost = gatewayIp },
+                    cts.Token).ConfigureAwait(false);
+                if (ssl.RemoteCertificate is not null)
+                    sb.Append(ssl.RemoteCertificate.GetCertHashString()).Append('|');
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { }
+
+            sb.Append(gatewayName ?? "");
+            return ShortHash(sb.ToString());
         }
 
         /// <summary>Merges a stale/duplicate record into the kept one, preserving user customisation.</summary>
@@ -550,10 +742,15 @@ namespace NetworkSwitcherWidget
         }
 
         private void ApplyScanResults(
-            List<Candidate> candidates, string networkKey, string gatewayIp,
-            string gatewayMac, string gatewayName, string subnet)
+            List<Candidate> candidates, string profileId, string gatewayIp, string gatewayMac,
+            string gatewayFp, string gatewayName, string gatewayVendor, string subnet)
         {
             long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            bool profileChanged;
+            bool promptName = false;
+            string suggested = "";
+            NetworkProfileInfo? profileInfo = null;
+
             lock (_lock)
             {
                 var onlineMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -562,46 +759,60 @@ namespace NetworkSwitcherWidget
                     if (!string.IsNullOrEmpty(c.Mac)) onlineMacs.Add(NormalizeMac(c.Mac));
                 }
 
-                // Each gateway (identified by MAC) owns its own network record and
-                // device list; switching to another gateway creates or recalls its record.
-                if (!_networks.TryGetValue(networkKey, out var net))
+                // A network profile is identified by its gateway (MAC or fingerprint).
+                // A new gateway creates a new profile; returning to a known gateway
+                // recalls only that profile's device list.
+                bool created = false;
+                if (!_profiles.TryGetValue(profileId, out var profile))
                 {
-                    if (_networks.Count >= MaxNetworks)
+                    if (_profiles.Count >= MaxProfiles)
                     {
-                        var oldest = _networks.Values.OrderBy(n => n.LastSeenUnix).FirstOrDefault();
-                        if (oldest is not null) _networks.Remove(oldest.Key);
+                        var oldest = _profiles.Values
+                            .Where(p => !string.Equals(p.Id, profileId, StringComparison.OrdinalIgnoreCase))
+                            .OrderBy(p => p.LastSeenUnix)
+                            .FirstOrDefault();
+                        if (oldest is not null) _profiles.Remove(oldest.Id);
                     }
-                    net = new NetworkRecord { Key = networkKey, FirstSeenUnix = nowUnix };
-                    _networks[networkKey] = net;
+                    profile = new ProfileRecord { Id = profileId, FirstSeenUnix = nowUnix };
+                    _profiles[profileId] = profile;
+                    created = true;
                     if (_legacyDevices is { Count: > 0 })
                     {
                         foreach (var legacy in _legacyDevices)
                         {
                             if (string.IsNullOrEmpty(legacy.Mac)) continue;
                             legacy.Mac = NormalizeMac(legacy.Mac);
-                            var dup = FindDevice(net, legacy.Mac);
-                            if (dup is null) net.Devices.Add(legacy);
+                            var dup = FindDevice(profile, legacy.Mac);
+                            if (dup is null) profile.Devices.Add(legacy);
                             else MergeDeviceRecord(dup, legacy);
                         }
                         _legacyDevices = null;
                     }
                 }
 
-                _currentNetworkKey = networkKey;
-                net.LastSeenUnix = nowUnix;
-                if (!string.IsNullOrEmpty(gatewayMac)) net.GatewayMac = NormalizeMac(gatewayMac);
-                if (!string.IsNullOrEmpty(gatewayIp)) net.GatewayIp = gatewayIp;
-                if (!string.IsNullOrEmpty(subnet)) net.Subnet = subnet;
+                bool wasCurrent = string.Equals(_currentProfileId, profileId, StringComparison.OrdinalIgnoreCase);
+                // Always notify once for the first scan of a run (so listeners bind the
+                // active profile's history/SNMP/label), plus on every profile change.
+                profileChanged = created || !wasCurrent ||
+                    !string.Equals(_lastNotifiedProfileId, profileId, StringComparison.OrdinalIgnoreCase);
+                _currentProfileId = profileId;
+                _lastNotifiedProfileId = profileId;
+
+                profile.LastSeenUnix = nowUnix;
+                if (!string.IsNullOrEmpty(gatewayMac)) profile.GatewayMac = NormalizeMac(gatewayMac);
+                if (!string.IsNullOrEmpty(gatewayFp)) profile.GatewayFingerprint = gatewayFp;
+                if (!string.IsNullOrEmpty(gatewayIp)) profile.GatewayIp = gatewayIp;
+                if (!string.IsNullOrEmpty(subnet)) profile.Subnet = subnet;
 
                 foreach (var c in candidates)
                 {
                     if (string.IsNullOrEmpty(c.Mac)) continue;
                     string mac = NormalizeMac(c.Mac);
-                    var rec = FindDevice(net, mac);
+                    var rec = FindDevice(profile, mac);
                     if (rec is null)
                     {
                         rec = new DeviceRecord { Mac = mac };
-                        net.Devices.Add(rec);
+                        profile.Devices.Add(rec);
                     }
                     rec.Mac = mac;
                     if (!string.IsNullOrEmpty(c.Name)) rec.Name = c.Name;
@@ -616,11 +827,12 @@ namespace NetworkSwitcherWidget
                     rec.Snmp ??= new SnmpSettings();
                 }
 
-                // Gateway name: freshly resolved name, else the stored device name.
+                // Gateway name: freshly resolved name, else the stored device name/vendor.
                 string gwName = gatewayName;
-                if (string.IsNullOrEmpty(gwName) && !string.IsNullOrEmpty(net.GatewayMac))
-                    gwName = FindDevice(net, net.GatewayMac)?.Name ?? "";
-                if (!string.IsNullOrEmpty(gwName)) net.GatewayName = gwName;
+                if (string.IsNullOrEmpty(gwName) && !string.IsNullOrEmpty(profile.GatewayMac))
+                    gwName = FindDevice(profile, profile.GatewayMac)?.Name ?? "";
+                if (string.IsNullOrEmpty(gwName)) gwName = gatewayVendor;
+                if (!string.IsNullOrEmpty(gwName)) profile.GatewayName = gwName;
 
                 // The widget's own PC may be seen through several adapters on the same
                 // network (e.g. Ethernet and Wi-Fi): keep only the online entry and
@@ -628,10 +840,10 @@ namespace NetworkSwitcherWidget
                 var selfOnline = candidates.FirstOrDefault(c => c.IsSelf && !string.IsNullOrEmpty(c.Mac));
                 if (selfOnline is not null)
                 {
-                    var selfRec = FindDevice(net, selfOnline.Mac);
+                    var selfRec = FindDevice(profile, selfOnline.Mac);
                     if (selfRec is not null)
                     {
-                        foreach (var other in net.Devices
+                        foreach (var other in profile.Devices
                             .Where(d => d.IsSelf && !ReferenceEquals(d, selfRec))
                             .ToList())
                         {
@@ -641,12 +853,12 @@ namespace NetworkSwitcherWidget
                                 selfRec.KindOverride = other.KindOverride;
                             if ((selfRec.Snmp is null || !selfRec.Snmp.Enabled) && other.Snmp is { Enabled: true })
                                 selfRec.Snmp = other.Snmp;
-                            net.Devices.Remove(other);
+                            profile.Devices.Remove(other);
                         }
                     }
                 }
 
-                foreach (var rec in net.Devices)
+                foreach (var rec in profile.Devices)
                 {
                     if (onlineMacs.Contains(NormalizeMac(rec.Mac))) continue;
                     rec.MissCount++;
@@ -654,8 +866,39 @@ namespace NetworkSwitcherWidget
 
                 _lastOnlineMacs.Clear();
                 foreach (string mac in onlineMacs) _lastOnlineMacs.Add(mac);
+
+                if (string.IsNullOrEmpty(profile.Name) && _namePromptedIds.Add(profileId))
+                {
+                    promptName = true;
+                    if (_resetSuggestions.Remove(profileId, out var previous) && !string.IsNullOrEmpty(previous))
+                        suggested = previous;
+                    else if (!string.IsNullOrEmpty(gatewayName))
+                        suggested = gatewayName;
+                    else if (!string.IsNullOrEmpty(gatewayVendor))
+                        suggested = gatewayVendor;
+                    else
+                        suggested = "Network " + _profiles.Count;
+                }
+                profileInfo = ToProfileInfo(profile);
             }
+
             SaveRegistry();
+            if (profileChanged && profileInfo is not null)
+            {
+                try { ProfileChanged?.Invoke(profileInfo); } catch { }
+            }
+            if (promptName && profileInfo is not null)
+            {
+                try
+                {
+                    NewProfileDetected?.Invoke(new NewProfileDetectedEventArgs
+                    {
+                        Profile = profileInfo,
+                        SuggestedName = suggested
+                    });
+                }
+                catch { }
+            }
             PublishOutput();
         }
 
@@ -664,9 +907,9 @@ namespace NetworkSwitcherWidget
             lock (_lock)
             {
                 _lastOnlineMacs.Clear();
-                var net = GetNetwork(_currentNetworkKey);
-                if (net is not null)
-                    foreach (var rec in net.Devices) rec.MissCount++;
+                var profile = GetProfile(_currentProfileId);
+                if (profile is not null)
+                    foreach (var rec in profile.Devices) rec.MissCount++;
             }
             SaveRegistry();
             PublishOutput();
@@ -677,11 +920,11 @@ namespace NetworkSwitcherWidget
             var list = new List<NetworkDeviceInfo>();
             lock (_lock)
             {
-                // Only the devices of the currently connected network are listed.
-                var net = GetNetwork(_currentNetworkKey);
-                if (net is not null)
+                // Only the devices of the currently connected network profile are listed.
+                var profile = GetProfile(_currentProfileId);
+                if (profile is not null)
                 {
-                    foreach (var rec in net.Devices)
+                    foreach (var rec in profile.Devices)
                     {
                         bool online = _lastOnlineMacs.Contains(NormalizeMac(rec.Mac));
                         DeviceKind kind = rec.KindOverride >= 0 &&
@@ -692,6 +935,27 @@ namespace NetworkSwitcherWidget
                         string display = !string.IsNullOrEmpty(rec.CustomName)
                             ? rec.CustomName
                             : (!string.IsNullOrEmpty(rec.Name) ? rec.Name : rec.Vendor);
+
+                        // Mark devices that also exist in other saved network profiles.
+                        var otherProfiles = new List<string>();
+                        if (IsRealMac(NormalizeMac(rec.Mac)))
+                        {
+                            foreach (var pair in _profiles)
+                            {
+                                if (string.Equals(pair.Key, _currentProfileId, StringComparison.OrdinalIgnoreCase))
+                                    continue;
+                                if (FindDevice(pair.Value, rec.Mac) is null) continue;
+                                string otherName = !string.IsNullOrEmpty(pair.Value.Name)
+                                    ? pair.Value.Name
+                                    : (!string.IsNullOrEmpty(pair.Value.GatewayName)
+                                        ? pair.Value.GatewayName
+                                        : pair.Value.GatewayIp);
+                                if (!string.IsNullOrEmpty(otherName) &&
+                                    !otherProfiles.Contains(otherName, StringComparer.OrdinalIgnoreCase))
+                                    otherProfiles.Add(otherName);
+                            }
+                        }
+
                         list.Add(new NetworkDeviceInfo
                         {
                             Mac = rec.Mac,
@@ -707,7 +971,8 @@ namespace NetworkSwitcherWidget
                             IsGateway = online && rec.IsGateway,
                             Vendor = rec.Vendor,
                             Snmp = rec.Snmp ?? new SnmpSettings(),
-                            HasSnmpData = _snmp.HasData(rec.Mac)
+                            HasSnmpData = _snmp.HasData(rec.Mac),
+                            OtherProfiles = otherProfiles
                         });
                     }
                 }
@@ -732,15 +997,77 @@ namespace NetworkSwitcherWidget
                 var file = JsonSerializer.Deserialize<RegistryFile>(File.ReadAllText(RegistryPath));
                 if (file is null) return;
 
-                if (file.Networks is { Count: > 0 })
+                if (file.Version >= 3 && file.Profiles is { Count: > 0 })
                 {
+                    foreach (var src in file.Profiles)
+                    {
+                        if (src is null || string.IsNullOrEmpty(src.Id)) continue;
+                        var clean = new ProfileRecord
+                        {
+                            Id = src.Id,
+                            Name = src.Name ?? "",
+                            GatewayMac = NormalizeMac(src.GatewayMac ?? ""),
+                            GatewayFingerprint = src.GatewayFingerprint ?? "",
+                            GatewayIp = src.GatewayIp ?? "",
+                            GatewayName = src.GatewayName ?? "",
+                            Subnet = src.Subnet ?? "",
+                            FirstSeenUnix = src.FirstSeenUnix,
+                            LastSeenUnix = src.LastSeenUnix
+                        };
+                        if (src.Devices is not null)
+                        {
+                            foreach (var rec in src.Devices)
+                            {
+                                if (rec is null || string.IsNullOrEmpty(rec.Mac)) continue;
+                                rec.Mac = NormalizeMac(rec.Mac);
+                                rec.MissCount = 0;
+                                rec.Ip ??= "";
+                                rec.Name ??= "";
+                                rec.CustomName ??= "";
+                                rec.Vendor ??= "";
+                                rec.Medium ??= "lan";
+                                rec.Snmp ??= new SnmpSettings();
+                                var existing = FindDevice(clean, rec.Mac);
+                                if (existing is null) clean.Devices.Add(rec);
+                                else MergeDeviceRecord(existing, rec);
+                                if (!string.IsNullOrEmpty(rec.Vendor)) _vendorCache[rec.Mac] = rec.Vendor;
+                            }
+                        }
+                        _profiles[clean.Id] = clean;
+                        if (!string.IsNullOrEmpty(clean.Name)) _namePromptedIds.Add(clean.Id);
+                    }
+                    _currentProfileId = !string.IsNullOrEmpty(file.CurrentProfileId) &&
+                                        _profiles.ContainsKey(file.CurrentProfileId)
+                        ? file.CurrentProfileId
+                        : _profiles.Values.OrderByDescending(p => p.LastSeenUnix).First().Id;
+                }
+                else if (file.Networks is { Count: > 0 })
+                {
+                    // v2 registry (networks keyed by "gw:<gateway MAC>") -> v3 profiles.
+                    var idMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    int n = 0;
                     foreach (var net in file.Networks)
                     {
                         if (net is null || string.IsNullOrEmpty(net.Key)) continue;
-                        var clean = new NetworkRecord
+                        n++;
+                        string mac = NormalizeMac(net.GatewayMac ?? "");
+                        if (!IsRealMac(mac) && net.Key.StartsWith("gw:", StringComparison.OrdinalIgnoreCase))
                         {
-                            Key = net.Key,
-                            GatewayMac = NormalizeMac(net.GatewayMac ?? ""),
+                            string fromKey = NormalizeMac(net.Key[3..]);
+                            if (IsRealMac(fromKey)) mac = fromKey;
+                        }
+                        string id = IsRealMac(mac)
+                            ? "mac:" + mac
+                            : "fp:" + ShortHash($"{net.Key}|{net.GatewayIp}|{net.Subnet}");
+                        string name = !string.IsNullOrEmpty(net.GatewayName)
+                            ? net.GatewayName!
+                            : $"Network {n}";
+                        var clean = new ProfileRecord
+                        {
+                            Id = id,
+                            Name = name,
+                            GatewayMac = IsRealMac(mac) ? mac : "",
+                            GatewayFingerprint = IsRealMac(mac) ? "" : id[3..],
                             GatewayIp = net.GatewayIp ?? "",
                             GatewayName = net.GatewayName ?? "",
                             Subnet = net.Subnet ?? "",
@@ -766,17 +1093,20 @@ namespace NetworkSwitcherWidget
                                 if (!string.IsNullOrEmpty(rec.Vendor)) _vendorCache[rec.Mac] = rec.Vendor;
                             }
                         }
-                        _networks[clean.Key] = clean;
+                        _profiles[clean.Id] = clean;
+                        _namePromptedIds.Add(clean.Id);
+                        idMap[net.Key] = clean.Id;
                     }
-                    _currentNetworkKey = !string.IsNullOrEmpty(file.CurrentNetworkKey) &&
-                                         _networks.ContainsKey(file.CurrentNetworkKey)
-                        ? file.CurrentNetworkKey
-                        : _networks.Values.OrderByDescending(n => n.LastSeenUnix).First().Key;
+                    if (!string.IsNullOrEmpty(file.CurrentNetworkKey) &&
+                        idMap.TryGetValue(file.CurrentNetworkKey, out var mappedId))
+                        _currentProfileId = mappedId;
+                    else if (_profiles.Count > 0)
+                        _currentProfileId = _profiles.Values.OrderByDescending(p => p.LastSeenUnix).First().Id;
                 }
                 else if (file.Devices is { Count: > 0 })
                 {
-                    // v1 flat registry: its devices are attached to the first network
-                    // detected after this upgrade (then saved in the v2 per-network format).
+                    // v1 flat registry: its devices are attached to the first profile
+                    // detected after this upgrade.
                     _legacyDevices = new List<DeviceRecord>();
                     foreach (var rec in file.Devices)
                     {
@@ -807,20 +1137,22 @@ namespace NetworkSwitcherWidget
                 {
                     var file = new RegistryFile
                     {
-                        Version = 2,
-                        CurrentNetworkKey = _currentNetworkKey,
-                        Networks = _networks.Values
-                            .OrderBy(n => n.FirstSeenUnix)
-                            .Select(n => new NetworkRecord
+                        Version = 3,
+                        CurrentProfileId = _currentProfileId,
+                        Profiles = _profiles.Values
+                            .OrderBy(p => p.FirstSeenUnix)
+                            .Select(p => new ProfileRecord
                             {
-                                Key = n.Key,
-                                GatewayMac = n.GatewayMac,
-                                GatewayIp = n.GatewayIp,
-                                GatewayName = n.GatewayName,
-                                Subnet = n.Subnet,
-                                FirstSeenUnix = n.FirstSeenUnix,
-                                LastSeenUnix = n.LastSeenUnix,
-                                Devices = n.Devices
+                                Id = p.Id,
+                                Name = p.Name,
+                                GatewayMac = p.GatewayMac,
+                                GatewayFingerprint = p.GatewayFingerprint,
+                                GatewayIp = p.GatewayIp,
+                                GatewayName = p.GatewayName,
+                                Subnet = p.Subnet,
+                                FirstSeenUnix = p.FirstSeenUnix,
+                                LastSeenUnix = p.LastSeenUnix,
+                                Devices = p.Devices
                                     .OrderBy(d => d.Mac, StringComparer.OrdinalIgnoreCase)
                                     .ToList()
                             })
