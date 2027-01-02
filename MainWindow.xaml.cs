@@ -58,6 +58,7 @@ namespace NetworkSwitcherWidget
         private string _updateReadyShownFor = "";
         private readonly Queue<NewProfileDetectedEventArgs> _profileNameQueue = new();
         private bool _profileNameDialogOpen;
+        private System.Windows.Forms.NotifyIcon? _trayIcon;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct POINT
@@ -94,6 +95,7 @@ namespace NetworkSwitcherWidget
             _deviceScanner.Updated += OnDevicesUpdated;
             _deviceScanner.ProfileChanged += OnProfileChanged;
             _deviceScanner.NewProfileDetected += OnNewProfileDetected;
+            _deviceScanner.DeviceStatusChanged += OnDeviceStatusChanged;
             _deviceScanner.Start();
             var initialProfile = _deviceScanner.CurrentProfile;
             if (initialProfile is not null)
@@ -167,12 +169,12 @@ namespace NetworkSwitcherWidget
             ActivityHandle.ToolTip = Loc.Get("TooltipActivity");
             TbActivityGlyph.Text = Loc.IsRtl ? "›" : "‹";
             ActivityHandle.CornerRadius = Loc.IsRtl
-                ? new CornerRadius(9, 0, 0, 9)
-                : new CornerRadius(0, 9, 9, 0);
+                ? new CornerRadius(12, 0, 0, 12)
+                : new CornerRadius(0, 12, 12, 0);
             DeviceHandle.ToolTip = Loc.Get("TooltipDevices");
             DeviceHandle.CornerRadius = Loc.IsRtl
-                ? new CornerRadius(0, 9, 9, 0)
-                : new CornerRadius(9, 0, 0, 9);
+                ? new CornerRadius(0, 12, 12, 0)
+                : new CornerRadius(12, 0, 0, 12);
             RenderUpdateBannerText();
             FlowDirection = Loc.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
             _panel.ApplyLanguage();
@@ -1093,6 +1095,74 @@ namespace NetworkSwitcherWidget
             ShowNextProfileNamePrompt();
         }
 
+        private void EnsureTrayIcon()
+        {
+            if (_trayIcon is not null) return;
+            try
+            {
+                System.Drawing.Icon? icon = null;
+                try
+                {
+                    string? exe = Environment.ProcessPath;
+                    if (!string.IsNullOrEmpty(exe))
+                        icon = System.Drawing.Icon.ExtractAssociatedIcon(exe);
+                }
+                catch { }
+                _trayIcon = new System.Windows.Forms.NotifyIcon
+                {
+                    Icon = icon ?? System.Drawing.SystemIcons.Application,
+                    Text = "Network Switcher",
+                    Visible = true
+                };
+                _trayIcon.DoubleClick += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try
+                    {
+                        if (!IsVisible) Show();
+                        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                        Activate();
+                    }
+                    catch { }
+                }));
+            }
+            catch
+            {
+                _trayIcon = null;
+            }
+        }
+
+        private void OnDeviceStatusChanged(DeviceStatusNotification n)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                EnsureTrayIcon();
+                string title = Loc.Format(n.Online ? "NotifyOnlineTitle" : "NotifyOfflineTitle", n.Name);
+                string body = Loc.Format(n.Online ? "NotifyOnlineBody" : "NotifyOfflineBody",
+                    n.Name, n.ProfileName);
+                try
+                {
+                    if (_trayIcon is not null)
+                    {
+                        _trayIcon.BalloonTipTitle = title;
+                        _trayIcon.BalloonTipText = body;
+                        _trayIcon.BalloonTipIcon = n.Online
+                            ? System.Windows.Forms.ToolTipIcon.Info
+                            : System.Windows.Forms.ToolTipIcon.Warning;
+                        _trayIcon.ShowBalloonTip(6000);
+                    }
+                }
+                catch { }
+                try
+                {
+                    // Distinct sound for each state: friendly chime for online, warning for offline.
+                    if (n.Online) System.Media.SystemSounds.Asterisk.Play();
+                    else System.Media.SystemSounds.Exclamation.Play();
+                }
+                catch { }
+                RefreshStatus((n.Online ? "▲ " : "▼ ") + title, n.Online);
+            }));
+        }
+
         private void OnDeviceSwitchRequested(NetworkDeviceInfo device)
         {
             if (!IPAddress.TryParse(device.Ip, out _)) return;
@@ -1125,7 +1195,8 @@ namespace NetworkSwitcherWidget
                 if (dlg.ShowDialog() == true)
                 {
                     _deviceScanner.UpdateDevice(
-                        device.Mac, dlg.ResultCustomName, dlg.ResultKindOverride, dlg.ResultSnmp);
+                        device.Mac, dlg.ResultCustomName, dlg.ResultKindOverride, dlg.ResultSnmp,
+                        dlg.ResultColor, dlg.ResultNotifyOnline, dlg.ResultNotifyOffline);
                 }
             }
             finally
@@ -1282,7 +1353,18 @@ namespace NetworkSwitcherWidget
             _deviceScanner.Updated -= OnDevicesUpdated;
             _deviceScanner.ProfileChanged -= OnProfileChanged;
             _deviceScanner.NewProfileDetected -= OnNewProfileDetected;
+            _deviceScanner.DeviceStatusChanged -= OnDeviceStatusChanged;
             _deviceScanner.Dispose();
+            try
+            {
+                if (_trayIcon is not null)
+                {
+                    _trayIcon.Visible = false;
+                    _trayIcon.Dispose();
+                    _trayIcon = null;
+                }
+            }
+            catch { }
             _devicesPanel.EditRequested -= OnDeviceEditRequested;
             _devicesPanel.SnmpRequested -= OnDeviceSnmpRequested;
             _devicesPanel.SwitchRequested -= OnDeviceSwitchRequested;

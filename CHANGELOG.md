@@ -4,6 +4,32 @@ All notable changes to Network Switcher Widget are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.13.0] - 2027-01-02
+
+### Added
+
+- **Device colour**: the device **Edit** dialog now lets you pick one of **5
+  colours** (blue, green, amber, purple, red) for a device — or the default —
+  and the device's row in the devices panel is tinted / named in that colour
+  (the PC running the widget and the gateway keep their special highlight).
+- **Device notifications in the system tray**: the Edit dialog has two
+  independent options — notify when the device **comes back online** and
+  notify when it **goes offline**. Online and offline alerts are distinct:
+  different tray title/body, icon (info vs warning), sound and status-bar
+  indicator. Notifications fire only on real state changes for the active
+  network profile (not on the first scan).
+
+### Changed
+
+- **Main widget fits its content**: removed the internal scroll viewer and the
+  window now sizes itself to its content (`SizeToContent="Height"`), so all
+  sections are visible at once without any scrollbar (including the update
+  banner).
+- **Devices panel scrollbar** restyled as a slim dark scrollbar matching the
+  widget theme (rounded accent thumb, highlighted on hover/drag).
+- **Side drawer handles**: more rounded outer corners (radius 12), slightly
+  larger (20×80) with a subtle border matching the card.
+
 ## [1.12.0] - 2027-01-02
 
 ### Added

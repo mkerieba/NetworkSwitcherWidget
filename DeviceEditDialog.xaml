@@ -22,6 +22,35 @@
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="Padding" Value="7,4"/>
         </Style>
+        <Style x:Key="ColorSwatch" TargetType="RadioButton">
+            <Setter Property="Width" Value="30"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="ring" CornerRadius="15" BorderThickness="2"
+                                BorderBrush="Transparent" Padding="3">
+                            <Border x:Name="dot" CornerRadius="10" Background="{TemplateBinding Background}"
+                                    BorderBrush="#40FFFFFF" BorderThickness="1">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  TextElement.FontSize="11" TextElement.FontFamily="Segoe UI"
+                                                  TextElement.Foreground="{StaticResource TextPrimary}"/>
+                            </Border>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="ring" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ring" Property="BorderBrush" Value="{StaticResource TextMuted}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="DlgBtn" TargetType="Button">
             <Setter Property="Background" Value="{StaticResource AccentDim}"/>
             <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
@@ -69,6 +98,23 @@
                    Foreground="{StaticResource TextMuted}"/>
         <ComboBox x:Name="CboKind" Style="{StaticResource DarkCombo}" Height="30"/>
 
+        <TextBlock x:Name="TbColorLabel" Margin="0,12,0,4" FontSize="11"
+                   Foreground="{StaticResource TextMuted}"/>
+        <StackPanel Orientation="Horizontal">
+            <RadioButton x:Name="Color0" Style="{StaticResource ColorSwatch}" GroupName="DevColor"
+                         Background="#FF2A2F3D" Content="×" IsChecked="True"/>
+            <RadioButton x:Name="Color1" Style="{StaticResource ColorSwatch}" GroupName="DevColor"
+                         Background="#FF5AA0FF"/>
+            <RadioButton x:Name="Color2" Style="{StaticResource ColorSwatch}" GroupName="DevColor"
+                         Background="#FF4ADE80"/>
+            <RadioButton x:Name="Color3" Style="{StaticResource ColorSwatch}" GroupName="DevColor"
+                         Background="#FFE6A23C"/>
+            <RadioButton x:Name="Color4" Style="{StaticResource ColorSwatch}" GroupName="DevColor"
+                         Background="#FFC084FC"/>
+            <RadioButton x:Name="Color5" Style="{StaticResource ColorSwatch}" GroupName="DevColor"
+                         Background="#FFF87171"/>
+        </StackPanel>
+
         <Border Margin="0,16,0,0" Padding="12,10" CornerRadius="8"
                 Background="#FF1C1E26" BorderBrush="{StaticResource CardBorder}" BorderThickness="1">
             <StackPanel>
@@ -108,6 +154,20 @@
                                  MaxLength="5"/>
                     </Grid>
                 </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <Border Margin="0,14,0,0" Padding="12,10" CornerRadius="8"
+                Background="#FF1C1E26" BorderBrush="{StaticResource CardBorder}" BorderThickness="1">
+            <StackPanel>
+                <TextBlock x:Name="TbNotifyTitle" FontSize="12" FontWeight="SemiBold"
+                           Foreground="{StaticResource Accent}"/>
+                <CheckBox x:Name="ChkNotifyOnline" Margin="0,8,0,0" FontFamily="Segoe UI" FontSize="12"
+                          Foreground="{StaticResource TextPrimary}"/>
+                <CheckBox x:Name="ChkNotifyOffline" Margin="0,6,0,0" FontFamily="Segoe UI" FontSize="12"
+                          Foreground="{StaticResource TextPrimary}"/>
+                <TextBlock x:Name="TbNotifyHint" Margin="0,8,0,0" FontSize="9.5"
+                           Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
 

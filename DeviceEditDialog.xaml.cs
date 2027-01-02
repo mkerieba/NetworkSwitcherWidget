@@ -10,6 +10,9 @@ namespace NetworkSwitcherWidget
 
         public string ResultCustomName { get; private set; } = "";
         public int ResultKindOverride { get; private set; } = -1;
+        public int ResultColor { get; private set; }
+        public bool ResultNotifyOnline { get; private set; }
+        public bool ResultNotifyOffline { get; private set; }
         public SnmpSettings ResultSnmp { get; private set; } = new();
 
         private static readonly DeviceKind[] KindChoices =
@@ -60,7 +63,18 @@ namespace NetworkSwitcherWidget
             TbCommunity.Text = string.IsNullOrEmpty(snmp.Community) ? "public" : snmp.Community;
             TbPort.Text = (snmp.Port > 0 ? snmp.Port : 161).ToString();
             SnmpFields.IsEnabled = snmp.Enabled;
+
+            var swatches = ColorSwatches();
+            int colorIndex = device.Color >= 0 && device.Color < swatches.Length ? device.Color : 0;
+            swatches[colorIndex].IsChecked = true;
+            ChkNotifyOnline.IsChecked = device.NotifyOnline;
+            ChkNotifyOffline.IsChecked = device.NotifyOffline;
         }
+
+        private RadioButton[] ColorSwatches() => new[]
+        {
+            Color0, Color1, Color2, Color3, Color4, Color5
+        };
 
         private void ApplyLanguage()
         {
@@ -81,6 +95,17 @@ namespace NetworkSwitcherWidget
             TbSnmpVerLabel.Text = Loc.Get("DevSnmpVersion");
             TbSnmpCommunityLabel.Text = Loc.Get("DevSnmpCommunity");
             TbSnmpPortLabel.Text = Loc.Get("DevSnmpPort");
+            TbColorLabel.Text = Loc.Get("DevColorLabel");
+            Color0.ToolTip = Loc.Get("DevColorDefault");
+            Color1.ToolTip = Loc.Get("DevColorBlue");
+            Color2.ToolTip = Loc.Get("DevColorGreen");
+            Color3.ToolTip = Loc.Get("DevColorAmber");
+            Color4.ToolTip = Loc.Get("DevColorPurple");
+            Color5.ToolTip = Loc.Get("DevColorRed");
+            TbNotifyTitle.Text = Loc.Get("DevNotifySection");
+            ChkNotifyOnline.Content = Loc.Get("DevNotifyOnline");
+            ChkNotifyOffline.Content = Loc.Get("DevNotifyOffline");
+            TbNotifyHint.Text = Loc.Get("DevNotifyHint");
             BtnSave.Content = Loc.Get("DevSave");
             BtnCancel.Content = Loc.Get("DevCancel");
 
@@ -136,6 +161,14 @@ namespace NetworkSwitcherWidget
                 Community = community,
                 Port = port
             };
+            var swatches = ColorSwatches();
+            ResultColor = 0;
+            for (int i = 0; i < swatches.Length; i++)
+            {
+                if (swatches[i].IsChecked == true) { ResultColor = i; break; }
+            }
+            ResultNotifyOnline = ChkNotifyOnline.IsChecked == true;
+            ResultNotifyOffline = ChkNotifyOffline.IsChecked == true;
             DialogResult = true;
         }
 

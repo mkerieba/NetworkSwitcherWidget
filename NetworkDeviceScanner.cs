@@ -49,6 +49,20 @@ namespace NetworkSwitcherWidget
         public bool HasSnmpData { get; init; }
         /// <summary>Names of the other saved network profiles where this same device (MAC) also exists.</summary>
         public IReadOnlyList<string> OtherProfiles { get; init; } = Array.Empty<string>();
+        /// <summary>Custom colour index chosen for the device (0 = default, 1..5 = palette colours).</summary>
+        public int Color { get; init; }
+        public bool NotifyOnline { get; init; }
+        public bool NotifyOffline { get; init; }
+    }
+
+    /// <summary>Raised when a device with notifications enabled comes online or goes offline.</summary>
+    public sealed class DeviceStatusNotification
+    {
+        public string Mac { get; init; } = "";
+        public string Name { get; init; } = "";
+        public string Ip { get; init; } = "";
+        public bool Online { get; init; }
+        public string ProfileName { get; init; } = "";
     }
 
     /// <summary>Summary of a saved network profile.</summary>
@@ -102,6 +116,7 @@ namespace NetworkSwitcherWidget
         private readonly HashSet<string> _lastOnlineMacs = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTime> _lastSnmpPoll = new(StringComparer.OrdinalIgnoreCase);
         private string _lastNotifiedProfileId = "";
+        private string _onlineStateProfileId = "";
         private readonly SnmpService _snmp;
         private string _snmpProfileId = "";
         private bool _started;
@@ -114,6 +129,8 @@ namespace NetworkSwitcherWidget
         public event Action<NetworkProfileInfo>? ProfileChanged;
         /// <summary>Raised when a previously unknown gateway is detected and needs a profile name.</summary>
         public event Action<NewProfileDetectedEventArgs>? NewProfileDetected;
+        /// <summary>Raised when a device with online/offline notifications enabled changes state.</summary>
+        public event Action<DeviceStatusNotification>? DeviceStatusChanged;
 
         private static readonly HttpClient VendorHttp = new() { Timeout = TimeSpan.FromSeconds(2) };
 
@@ -136,6 +153,9 @@ namespace NetworkSwitcherWidget
             public int MissCount { get; set; }
             public bool IsSelf { get; set; }
             public bool IsGateway { get; set; }
+            public int Color { get; set; }
+            public bool NotifyOnline { get; set; }
+            public bool NotifyOffline { get; set; }
             public SnmpSettings Snmp { get; set; } = new();
         }
 
@@ -209,7 +229,9 @@ namespace NetworkSwitcherWidget
 
         public SnmpService Snmp => _snmp;
 
-        public void UpdateDevice(string mac, string customName, int kindOverride, SnmpSettings snmp)
+        public void UpdateDevice(
+            string mac, string customName, int kindOverride, SnmpSettings snmp,
+            int color = 0, bool notifyOnline = false, bool notifyOffline = false)
         {
             if (string.IsNullOrEmpty(mac)) return;
             lock (_lock)
@@ -218,6 +240,9 @@ namespace NetworkSwitcherWidget
                 if (rec is null) return;
                 rec.CustomName = (customName ?? "").Trim();
                 rec.KindOverride = kindOverride;
+                rec.Color = color < 0 || color > 5 ? 0 : color;
+                rec.NotifyOnline = notifyOnline;
+                rec.NotifyOffline = notifyOffline;
                 rec.Snmp = snmp ?? new SnmpSettings();
                 _lastSnmpPoll.Remove(rec.Mac);
             }
@@ -303,6 +328,7 @@ namespace NetworkSwitcherWidget
                     _profiles.Remove(profile.Id);
                     _namePromptedIds.Remove(profile.Id);
                     _lastNotifiedProfileId = "";
+                    _onlineStateProfileId = "";
                     _snmpProfileId = ""; // force SNMP profile rebind after the fresh scan
                     removed = true;
                 }
@@ -737,6 +763,10 @@ namespace NetworkSwitcherWidget
                 target.CustomName = source.CustomName;
             if (target.KindOverride < 0 && source.KindOverride >= 0)
                 target.KindOverride = source.KindOverride;
+            if (target.Color <= 0 && source.Color > 0)
+                target.Color = source.Color;
+            target.NotifyOnline = target.NotifyOnline || source.NotifyOnline;
+            target.NotifyOffline = target.NotifyOffline || source.NotifyOffline;
             if ((target.Snmp is null || !target.Snmp.Enabled) && source.Snmp is { Enabled: true })
                 target.Snmp = source.Snmp;
         }
@@ -750,9 +780,13 @@ namespace NetworkSwitcherWidget
             bool promptName = false;
             string suggested = "";
             NetworkProfileInfo? profileInfo = null;
+            var notifications = new List<DeviceStatusNotification>();
 
             lock (_lock)
             {
+                // First scan of a profile (startup or after switching networks) is the
+                // baseline: online/offline notifications only fire on later changes.
+                bool baseline = !string.Equals(_onlineStateProfileId, profileId, StringComparison.OrdinalIgnoreCase);
                 var onlineMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var c in candidates)
                 {
@@ -858,6 +892,36 @@ namespace NetworkSwitcherWidget
                     }
                 }
 
+                // Online/offline notifications for devices the user enabled them for.
+                if (!baseline)
+                {
+                    string profName = !string.IsNullOrEmpty(profile.Name)
+                        ? profile.Name
+                        : (!string.IsNullOrEmpty(profile.GatewayName) ? profile.GatewayName : profile.GatewayIp);
+                    foreach (var rec in profile.Devices)
+                    {
+                        string mac = NormalizeMac(rec.Mac);
+                        if (!IsRealMac(mac)) continue;
+                        bool nowOnline = onlineMacs.Contains(mac);
+                        bool wasOnline = _lastOnlineMacs.Contains(mac);
+                        if (nowOnline == wasOnline) continue;
+                        if (nowOnline && !rec.NotifyOnline) continue;
+                        if (!nowOnline && !rec.NotifyOffline) continue;
+                        string display = !string.IsNullOrEmpty(rec.CustomName)
+                            ? rec.CustomName
+                            : (!string.IsNullOrEmpty(rec.Name) ? rec.Name : rec.Vendor);
+                        notifications.Add(new DeviceStatusNotification
+                        {
+                            Mac = mac,
+                            Name = string.IsNullOrWhiteSpace(display) ? rec.Ip : display,
+                            Ip = rec.Ip,
+                            Online = nowOnline,
+                            ProfileName = profName
+                        });
+                    }
+                }
+                _onlineStateProfileId = profileId;
+
                 foreach (var rec in profile.Devices)
                 {
                     if (onlineMacs.Contains(NormalizeMac(rec.Mac))) continue;
@@ -899,6 +963,10 @@ namespace NetworkSwitcherWidget
                 }
                 catch { }
             }
+            foreach (var note in notifications)
+            {
+                try { DeviceStatusChanged?.Invoke(note); } catch { }
+            }
             PublishOutput();
         }
 
@@ -907,6 +975,7 @@ namespace NetworkSwitcherWidget
             lock (_lock)
             {
                 _lastOnlineMacs.Clear();
+                _onlineStateProfileId = "";
                 var profile = GetProfile(_currentProfileId);
                 if (profile is not null)
                     foreach (var rec in profile.Devices) rec.MissCount++;
@@ -972,7 +1041,10 @@ namespace NetworkSwitcherWidget
                             Vendor = rec.Vendor,
                             Snmp = rec.Snmp ?? new SnmpSettings(),
                             HasSnmpData = _snmp.HasData(rec.Mac),
-                            OtherProfiles = otherProfiles
+                            OtherProfiles = otherProfiles,
+                            Color = rec.Color,
+                            NotifyOnline = rec.NotifyOnline,
+                            NotifyOffline = rec.NotifyOffline
                         });
                     }
                 }

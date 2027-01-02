@@ -37,6 +37,21 @@ namespace NetworkSwitcherWidget
         private static readonly Color SelfColor = Color.FromRgb(0x38, 0xBD, 0xF8);
         private static readonly Color GatewayColor = Color.FromRgb(0xF5, 0x9E, 0x0B);
 
+        /// <summary>The 5 colours a device can be tagged with from the Edit dialog.</summary>
+        public static readonly Color[] DevicePalette =
+        {
+            Color.FromRgb(0x5A, 0xA0, 0xFF), // blue
+            Color.FromRgb(0x4A, 0xDE, 0x80), // green
+            Color.FromRgb(0xE6, 0xA2, 0x3C), // amber
+            Color.FromRgb(0xC0, 0x84, 0xFC), // purple
+            Color.FromRgb(0xF8, 0x71, 0x71)  // red
+        };
+
+        private static Color Blend(Color a, Color b, double amount) => Color.FromRgb(
+            (byte)Math.Round(a.R + (b.R - a.R) * amount),
+            (byte)Math.Round(a.G + (b.G - a.G) * amount),
+            (byte)Math.Round(a.B + (b.B - a.B) * amount));
+
         public DevicesPanelWindow()
         {
             InitializeComponent();
@@ -126,11 +141,16 @@ namespace NetworkSwitcherWidget
         {
             bool self = d.IsSelf;
             bool gateway = d.IsGateway;
+            Color? customColor = d.Color >= 1 && d.Color <= DevicePalette.Length
+                ? DevicePalette[d.Color - 1]
+                : null;
 
             Color rowColor = self ? Color.FromRgb(0x15, 0x2B, 0x40)
                 : gateway ? Color.FromRgb(0x2C, 0x24, 0x14)
                 : d.IsOnline ? Color.FromRgb(0x1F, 0x22, 0x2C)
                 : Color.FromRgb(0x19, 0x1C, 0x24);
+            if (customColor.HasValue && !self && !gateway)
+                rowColor = Blend(rowColor, customColor.Value, d.IsOnline ? 0.16 : 0.08);
 
             var row = new Border
             {
@@ -171,10 +191,17 @@ namespace NetworkSwitcherWidget
                 ? d.DisplayName
                 : Loc.Get("DevUnknownName");
 
-            var nameColor = self ? SelfColor
-                : gateway ? GatewayColor
-                : d.IsOnline ? Color.FromRgb(0xE8, 0xEC, 0xF4)
-                : Color.FromRgb(0x8B, 0x93, 0xA7);
+            Color nameColor;
+            if (self) nameColor = SelfColor;
+            else if (gateway) nameColor = GatewayColor;
+            else if (customColor.HasValue)
+                nameColor = d.IsOnline
+                    ? customColor.Value
+                    : Blend(Color.FromRgb(0x8B, 0x93, 0xA7), customColor.Value, 0.55);
+            else
+                nameColor = d.IsOnline
+                    ? Color.FromRgb(0xE8, 0xEC, 0xF4)
+                    : Color.FromRgb(0x8B, 0x93, 0xA7);
 
             var info = new StackPanel
             {
